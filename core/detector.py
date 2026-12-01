@@ -1,22 +1,29 @@
 """
-YOLO模块，物体识别裁切，提高物品识别的准确性
+YOLO 模块，物体识别裁切，提高物品识别的准确性
 秦宇霄负责
+
+注意：本类目前只返回裁剪后的 PIL 图像列表，不返回边界框坐标。
+若后续需要在原图上画候选框（需求文档 3.3 的「结果可视化」），
+应把 detect_and_crop 改为同时返回 (crop, bbox, conf)，改动点在本文件。
 """
 import cv2
 import numpy as np
 from PIL import Image
 from ultralytics import YOLO
 
+from config import YOLO_WEIGHTS, YOLO_CONF, YOLO_MIN_SIZE
+
 class YOLODetector:
-    def __init__(self, model_path="model/yolov8n.pt", conf_threshold=0.15, min_size=32):
+    def __init__(self, model_path=None, conf_threshold=YOLO_CONF, min_size=YOLO_MIN_SIZE):
         """
         初始化 YOLO 检测器
-        :param model_path: 模型路径，如 'yolov8n.pt' 或微调后的 'runs/.../best.pt'
+        :param model_path: 模型路径，默认取 config.YOLO_WEIGHTS（models/yolov8n.pt）
         :param conf_threshold: 置信度阈值。监控场景建议调低（如 0.15），宁可错杀不可放过
         :param min_size: 最小裁剪尺寸（像素）。太小的框（如 10x10）没意义，直接过滤
         """
+        model_path = model_path or YOLO_WEIGHTS
         print(f"正在加载 YOLO 模型: {model_path} ...")
-        self.model = YOLO(model_path)
+        self.model = YOLO(str(model_path))
         self.conf_threshold = conf_threshold
         self.min_size = min_size
 
@@ -72,18 +79,26 @@ class YOLODetector:
 
 # ================= 本地测试 =================
 if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+    from config import CROP_DIR, IMAGE_DIR
+
     # 实例化检测器（调整 conf_threshold 可以控制框的多少）
-    detector = YOLODetector(model_path="models/yolov8n.pt", conf_threshold=0.1)
-    
-    # 测试图片
-    test_img = "data/3.jpg"
-    
+    detector = YOLODetector(conf_threshold=0.1)
+
+    # 测试图片：默认取图库第一张
+    samples = sorted(IMAGE_DIR.glob("*.jpg"))
+    if not samples:
+        raise SystemExit(f"图库为空：{IMAGE_DIR}")
+    test_img = samples[0]
+
     # 获取裁剪结果
-    cropped_images = detector.detect_and_crop(test_img)
-    
-    # 把切出来的图保存到本地看看效果
-    if cropped_images:
-        i=1
-        for cropped_image in cropped_images:
-            cropped_image.save(f"YOLOtest/cropped_3-{i}.jpg")
-            i+=1
+    cropped_images = detector.detect_and_crop(str(test_img))
+
+    # 把切出来的图保存到 data/crops 看看效果
+    for i, cropped_image in enumerate(cropped_images, 1):
+        out = CROP_DIR / f"{test_img.stem}_crop{i}.jpg"
+        cropped_image.save(out)
+        print(f"已保存 {out}")

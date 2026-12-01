@@ -1,9 +1,16 @@
 """
-test_clip_only.py —— CLIP 模块独立调试脚本
-作用：不依赖 YOLO，自己造几张图，专门测试 CLIP.py 的各种功能是否正常。
+test_clip.py —— CLIP 模块独立调试脚本
+作用：不依赖 YOLO，自己造几张图，专门测试 core/matcher.py 的各种功能是否正常。
+
+运行（项目根目录）：  python tests/test_clip.py
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from PIL import Image
-from CLIP import CLIPMatcher
+from core.matcher import CLIPMatcher
 
 def run_tests():
     print("=== 开始单独测试 CLIP 模块 ===")

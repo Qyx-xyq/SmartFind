@@ -1,13 +1,17 @@
-# db_manager.py
+# data_access/db_manager.py
 import sqlite3
 import hashlib
 import os
-import uuid  # ★ 新增：用来生成唯一文件名，防止同名覆盖
+import uuid  # 用来生成唯一文件名，防止同名覆盖
 from datetime import datetime
 import re
 
+from config import DB_PATH, UPLOAD_DIR
+
 class DBManager:
-    def __init__(self, db_path="data/smartfind.db"):
+    def __init__(self, db_path=None):
+        # 路径统一由 config 提供（绝对路径），不再依赖「当前工作目录」
+        db_path = str(db_path or DB_PATH)
         # 确保 data 文件夹存在
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         
@@ -110,13 +114,13 @@ class DBManager:
         if not item_name.strip():
             return False, "物品名称不能为空"
         
-        # 保存用户上传的图片到本地 data/uploads
+        # 保存用户上传的图片到 data/uploads
         image_path = None
         if image_file:
-            upload_dir = "data/uploads"
+            upload_dir = str(UPLOAD_DIR)
             os.makedirs(upload_dir, exist_ok=True)
             
-            # ★ 修改：使用 UUID 防止同名文件覆盖
+            # 使用 UUID 防止同名文件覆盖
             ext = os.path.splitext(image_file.name)[1] # 获取文件后缀名 (如 .jpg)
             unique_name = f"{uuid.uuid4().hex}{ext}"   # 生成唯一文件名
             image_path = os.path.join(upload_dir, unique_name)
@@ -168,5 +172,5 @@ class DBManager:
     def close(self):
         self.conn.close()
 
-# 全局单例，供网页直接 import 调用
+# 全局单例，供界面层直接 from data_access.db_manager import db 调用
 db = DBManager()

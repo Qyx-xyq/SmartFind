@@ -27,3 +27,12 @@ test_crop_result*.jpg
 # GitHub 限制单文件不能超过 100MB，传上去会直接报错卡死，大家本地各自下载即可。
 *.pt
 *.pth
+
+# 5. 运行时产物与本地工作区（重构后新增）
+.workbuddy/          # AI 协作文档与审查报告，不随代码走
+archive/             # 归档的冗余文件（重复图片、legacy 代码），仅本地保留
+data/crops/          # YOLO 切片输出
+data/cache/          # 特征缓存
+data/uploads/        # 用户登记上传的物品照片
+data/outputs/
+.streamlit/secrets.toml

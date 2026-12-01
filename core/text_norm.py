@@ -1,26 +1,10 @@
-# ==========================================
-# 解决 Mac 系统下 OpenMP 库冲突导致的崩溃
-# 必须放在所有 import 的最前面！
-# ==========================================
-import os
-os.environ['KMP_DUPLICATE_LIB_OK'] = 'TRUE'
-os.environ['OMP_NUM_THREADS'] = '1'
-os.environ['MKL_NUM_THREADS'] = '1'
-
 """
-CLIP 图文语义匹配模块 (M5)
-负责人：黄涵
-说明：
-1. 内置超大中英失物词典，支持离线将任意常见中文翻译为英文。
-2. 若词典未命中，自动降级使用在线翻译 API。
-3. 采用 Batch Inference 批处理，速度极快。
+中文查询 -> 英文 CLIP prompt 的归一化处理
+------------------------------------------
+原先是 CLIP.py 里的一段私有方法 + 一个 80 行内嵌词典，抽出来单独维护：
+- ZH2EN：失物领域的中英词典（离线可用，断网不影响主流程）
+- format_text()：未命中词典时降级调在线翻译，最后包装成监控场景 prompt
 """
-
-import torch
-import clip
-from PIL import Image
-
-# ================= 超级中英词典（融合自前端） =================
 ZH2EN = {
     # ---------- 箱包 ----------
     "背包": "backpack", "书包": "backpack", "双肩包": "backpack", "挎包": "shoulder bag",
@@ -103,104 +87,33 @@ ZH2EN = {
 }
 
 
-# ================= 全局模型单例加载 =================
-_GLOBAL_MODEL = None
-_GLOBAL_PREPROCESS = None
-_GLOBAL_DEVICE = None
+def format_text(text_query: str) -> str:
+    """把用户输入的中文描述转成 CLIP 能理解的英文监控场景 prompt。"""
+    text_query = str(text_query).strip()
 
-def load_clip_model(model_name="ViT-B/32"):
-    global _GLOBAL_MODEL, _GLOBAL_PREPROCESS, _GLOBAL_DEVICE
-    if _GLOBAL_MODEL is not None:
-        return _GLOBAL_MODEL, _GLOBAL_PREPROCESS, _GLOBAL_DEVICE
-    
-    _GLOBAL_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"正在加载 CLIP 模型: {model_name} (设备: {_GLOBAL_DEVICE})...")
-    _GLOBAL_MODEL, _GLOBAL_PREPROCESS = clip.load(model_name, device=_GLOBAL_DEVICE)
-    print("CLIP 模型加载完成！")
-    return _GLOBAL_MODEL, _GLOBAL_PREPROCESS, _GLOBAL_DEVICE
+    # 1. 检测是否包含中文字符
+    if any('\u4e00' <= char <= '\u9fa5' for char in text_query):
+        # A. 尝试本地超级大词典（长词优先，防止“双肩包”被“包”截断）
+        matched_en = []
+        temp_query = text_query
+        for zh in sorted(ZH2EN.keys(), key=len, reverse=True):
+            if zh in temp_query:
+                matched_en.append(ZH2EN[zh])
+                temp_query = temp_query.replace(zh, " ") # 替换掉匹配过的中文，防止重复
 
+        if matched_en:
+            # 去重并拼接
+            unique_en = list(set(matched_en))
+            text_query = " ".join(unique_en)
+        else:
+            # B. 如果词典没有命中，降级尝试在线翻译
+            try:
+                from deep_translator import GoogleTranslator
+                text_query = GoogleTranslator(source='auto', target='en').translate(text_query).lower()
+            except Exception:
+                pass # 如果断网且没命中词典，只能原样返回（虽然后面识别率会很低，但程序不崩溃）
 
-# ================= 核心匹配类 =================
-class CLIPMatcher:
-    def __init__(self, model_name="ViT-B/32", threshold=0.25):
-        self.model, self.preprocess, self.device = load_clip_model(model_name)
-        self.threshold = threshold
-
-    def _format_text(self, text_query):
-        """
-        优化 Prompt：将中文翻译为英文（优先本地大词典，备选在线翻译），并包装成监控场景专用句子
-        """
-        text_query = str(text_query).strip()
-        
-        # 1. 检测是否包含中文字符
-        if any('\u4e00' <= char <= '\u9fa5' for char in text_query):
-            # A. 尝试本地超级大词典（长词优先，防止“双肩包”被“包”截断）
-            matched_en = []
-            temp_query = text_query
-            for zh in sorted(ZH2EN.keys(), key=len, reverse=True):
-                if zh in temp_query:
-                    matched_en.append(ZH2EN[zh])
-                    temp_query = temp_query.replace(zh, " ") # 替换掉匹配过的中文，防止重复
-                    
-            if matched_en:
-                # 去重并拼接
-                unique_en = list(set(matched_en))
-                text_query = " ".join(unique_en)
-            else:
-                # B. 如果词典没有命中，降级尝试在线翻译
-                try:
-                    from deep_translator import GoogleTranslator
-                    text_query = GoogleTranslator(source='auto', target='en').translate(text_query).lower()
-                except Exception:
-                    pass # 如果断网且没命中词典，只能原样返回（虽然后面识别率会很低，但程序不崩溃）
-        
-        # 2. 监控场景 Prompt 包装
-        if "photo" not in text_query and "picture" not in text_query and "view" not in text_query:
-            return f"a surveillance camera view of a {text_query} in a room"
-        return text_query
-
-    def match_images(self, text_query: str, candidate_images: list, top_k: int = 5):
-        if text_query is None or not str(text_query).strip():
-            return {"status": "error", "is_found": False, "message": "输入文本为空", "best_score": 0.0, "top_k_results": []}
-        if not candidate_images:
-            return {"status": "error", "is_found": False, "message": "未收到候选子图", "best_score": 0.0, "top_k_results": []}
-
-        top_k = min(top_k, len(candidate_images))
-        
-        # 调用刚刚写的函数，完成翻译和包装！
-        formatted_text = self._format_text(text_query)
-
-        try:
-            with torch.no_grad():
-                # 文本特征提取
-                text_input = clip.tokenize([formatted_text]).to(self.device)
-                text_features = self.model.encode_text(text_input)
-                text_features /= text_features.norm(dim=-1, keepdim=True)
-
-                # 图像特征批量提取
-                image_inputs = torch.stack([self.preprocess(img) for img in candidate_images]).to(self.device)
-                image_features = self.model.encode_image(image_inputs)
-                image_features /= image_features.norm(dim=-1, keepdim=True)
-
-                # 计算相似度
-                similarity_scores = (100.0 * text_features @ image_features.T).squeeze(0)
-                scores = (similarity_scores / 100.0).cpu().numpy().tolist()
-
-            # 排序与聚合
-            results = list(zip(candidate_images, scores))
-            results.sort(key=lambda x: x[1], reverse=True)
-
-            top_results = results[:top_k]
-            best_score = top_results[0][1] if top_results else 0.0
-            is_found = best_score >= self.threshold
-
-            return {
-                "status": "success",
-                "is_found": is_found,
-                "best_score": round(best_score, 4),
-                "top_k_results": top_results,
-                "message": "✅ 找到目标！" if is_found else "❌ 未找到目标（相似度未达到阈值）"
-            }
-            
-        except Exception as e:
-            return {"status": "error", "is_found": False, "message": f"图像编码或匹配失败: {str(e)}", "best_score": 0.0, "top_k_results": []}
+    # 2. 监控场景 Prompt 包装
+    if "photo" not in text_query and "picture" not in text_query and "view" not in text_query:
+        return f"a surveillance camera view of a {text_query} in a room"
+    return text_query

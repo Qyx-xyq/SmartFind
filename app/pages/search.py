@@ -1,7 +1,8 @@
 """
 慧眼寻物 SmartFind —— 正式版图文检索界面（YOLO + CLIP 真实推理，无假数据）
 =========================================================================
-放置位置：D:/SmartFind/web/smartfind_app.py
+放置位置：app/pages/search.py
+路径与阈值全部来自 config.py，不再硬编码 web/test_images 之类的相对路径。
 """
 
 from __future__ import annotations
@@ -11,37 +12,34 @@ import glob
 import html
 import io
 import os
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import List, Optional
 
 import streamlit as st
 from PIL import Image, ImageChops
 
-# ============================================================================
-# 路径与配置
-# ============================================================================
-_HERE = Path(__file__).resolve().parent
-ROOT = _HERE.parent if (_HERE.parent / "YOLO.py").exists() else _HERE
+from config import (
+    IMAGE_DIR,
+    LOGO_PATH,
+    YOLO_WEIGHTS,
+    YOLO_CONF,
+    CLIP_THRESHOLD,
+    DEFAULT_TOP_K,
+    GRID_SLOTS,
+)
 
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
+# ============================================================================
+# 配置
+# ============================================================================
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
-LIBRARY_DIRS = [
-    # ROOT / "data",                       # data/1.jpg 2.jpg 3.jpg bottle+laptop.jpg bus.jpg
-    ROOT / "web" / "test_images",      # 想扩图库时把这一行放开即可
-]
-ADMIN_UPLOAD_DIR = ROOT / "web" / "admin_uploads"
+# 图库目录：管理员上传与监控图共用 data/images 一处，避免「代码读 A、上传写 B」
+LIBRARY_DIRS = [IMAGE_DIR]
 
-YOLO_WEIGHTS = ROOT / "models" / "yolov8n.pt"
-YOLO_CONF = 0.15
-DEFAULT_THRESHOLD = 0.25
-DEFAULT_TOPK = 8
-GRID_SLOTS = 8
-LOGO_PATHS = [ROOT / "web" / "logo.png", ROOT / "logo.png", _HERE / "logo.png"]
+DEFAULT_THRESHOLD = CLIP_THRESHOLD
+DEFAULT_TOPK = DEFAULT_TOP_K
+LOGO_PATHS = [LOGO_PATH]
 
 # ============================================================================
 # ★ 数据源适配层
@@ -102,8 +100,6 @@ def load_candidates() -> List[Candidate]:
     items: List[Candidate] = []
     for d in LIBRARY_DIRS:
         items.extend(load_candidates_from_dir(d, source="file"))
-    if ADMIN_UPLOAD_DIR.is_dir():
-        items.extend(load_candidates_from_dir(ADMIN_UPLOAD_DIR, source="admin_upload"))
     return items
 
 # ============================================================================
@@ -111,8 +107,8 @@ def load_candidates() -> List[Candidate]:
 # ============================================================================
 @st.cache_resource(show_spinner=False)
 def get_engine():
-    from YOLO import YOLODetector
-    from CLIP import CLIPMatcher
+    from core.detector import YOLODetector
+    from core.matcher import CLIPMatcher
     detector = YOLODetector(model_path=str(YOLO_WEIGHTS), conf_threshold=YOLO_CONF)
     matcher = CLIPMatcher(threshold=DEFAULT_THRESHOLD)
     return detector, matcher

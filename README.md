@@ -1,28 +1,97 @@
-# SmartFind —— 智慧寻物系统
-功能简介：公共场所遗失物品频发，人工翻看监控查找失物效率低、耗人力。我们想借助图像识别，自动匹配监控画面与遗失物品，减轻工作人员负担，更快帮失主找回物品。
+# SmartFind —— 慧眼寻物
 
-#### 文件介绍：
-##### ├──db_manager.py   数据库
-##### ├──CLIP.py         CLIP模型
-##### ├──YOLO.py         YOLO模型
-##### ├──train_yolo.py   YOLO 训练脚本（需要画框的 txt 标签）
-##### ├──train_clip.py  CLIP 训练脚本（只需要 图片+文字描述）
-##### |
-##### ├──web
-##### | |- main_app.py       总入口，负责界面跳转
-##### | |- auth_app.py       登录/注册界面
-##### | |- smartfind_app.py  搜索界面
-##### | |- item_register.py  物品登记界面
-##### | |- admin.py          管理员界面
-##### | └─ data              监控图片文件
-##### |
-##### ├──demo_pipeline 跑通YOLO-CLIP流水线
-##### | |- CLIP.py       CLIP模型示意
-##### | |- YOLO.py       YOLO模型示意
-##### | |- pipeline.py   简易YOLO-CLIP流水线示意
-##### | └─ data          输入/输出的示例图片
-##### |
-##### ├── main.py        最终流水线测试入口
-##### ├──data/           存放两套不同的数据集
-##### └──moedels         模型存储
-#####   └──yolov8n.pt     yolov8官方预训练模型
+基于 **YOLO 候选区域检测 + CLIP 图文匹配** 的失物招领检索原型系统。
+用户输入遗失物品的中文描述，系统在监控图库中定位候选区域并按语义相似度排序返回。
+
+---
+
+## 目录结构
+
+```
+SmartFind/
+├── app/                      界面层（Streamlit）
+│   ├── main.py               唯一入口：登录态判断 + 页面路由
+│   ├── pages/
+│   │   ├── auth.py           登录 / 注册
+│   │   ├── search.py         智能检索（结果九宫格、历史记录）
+│   │   ├── register_item.py  失物登记
+│   │   └── admin.py          管理员后台（图片管理、用户名单）
+│   └── assets/logo.png
+│
+├── core/                     算法层
+│   ├── detector.py           YOLO：检测候选区域并裁剪
+│   ├── matcher.py            CLIP：图文特征提取 + 余弦相似度
+│   └── text_norm.py          中文描述 → 英文监控场景 prompt（含 250 词条词典）
+│
+├── data_access/              数据访问层
+│   └── db_manager.py         SQLite 读写（users / lost_items）
+│
+├── models/                   只放模型权重
+│   └── yolov8n.pt            YOLOv8 预训练权重（需自行下载，已 gitignore）
+│
+├── scripts/                  离线脚本
+│   ├── batch_test.py         批量跑图库、切片按分数存盘
+│   ├── train_yolo.py         YOLO 微调
+│   └── split_dataset.py      数据集划分
+│
+├── tests/
+│   └── test_clip.py          CLIP 模块独立自检
+│
+├── data/
+│   ├── images/               监控图库（唯一一份，管理员上传也进这里）
+│   ├── uploads/              用户登记上传的照片
+│   ├── crops/                YOLO 切片输出
+│   └── smartfind.db          SQLite 数据库（首次运行自动建表）
+│
+├── config.py                 全部路径与阈值集中在此
+├── requirements.txt
+└── archive/                  归档的冗余文件（不参与运行）
+```
+
+---
+
+## 快速开始
+
+```bash
+# 1. 装依赖（建议 Python 3.10 虚拟环境）
+pip install -r requirements.txt
+
+# 2. 放好权重：把 yolov8n.pt 放到 models/ 下
+#    https://github.com/ultralytics/assets/releases
+
+# 3. 把监控图片放进 data/images/
+
+# 4. 启动（必须在项目根目录）
+streamlit run app/main.py
+```
+
+首次运行会自动创建 `data/` 下的目录与 SQLite 表，并下载 CLIP 权重（`ViT-B/32`，约 350 MB，需联网，之后走本地缓存）。
+
+---
+
+## 关键说明
+
+**管理员注册**：注册页的「管理员内部邀请码」默认值为 `smartfind2026`。
+生产部署时请通过环境变量覆盖，不要用默认值：
+
+```bash
+# Windows PowerShell
+$env:SMARTFIND_ADMIN_CODE="你的自定义邀请码"
+# macOS / Linux
+export SMARTFIND_ADMIN_CODE="你的自定义邀请码"
+```
+
+**路径约定**：所有路径常量集中在 `config.py`，其他文件一律 `from config import ...`，不再出现 `web/test_images` 之类的相对路径。
+
+**模型权重不进仓库**：`models/yolov8n.pt` 与 CLIP 权重都很大，已在 `.gitignore` 中排除，请每人本地自行下载。
+
+---
+
+## 已知待办
+
+- [ ] YOLO 只返回裁剪图，不返回边界框坐标 → 无法在原图上画候选框（需求 3.3「结果可视化」）
+- [ ] 检索历史只存在 `st.session_state`，刷新即失，尚未落库
+- [ ] 图库对所有登录用户共享，未做按用户的数据隔离（需求 2.4 安全性）
+- [ ] 未实现「未找回物品暂存 + 监控更新后再匹配」（F04）
+- [ ] 缺少 CLIP 图像特征缓存，每次查询都重算
+- [ ] `scripts/train_clip.py` 尚未编写（需求 9 要求的自建双编码器 + 对比学习）

@@ -1,12 +1,6 @@
 import streamlit as st
-import sys
-from pathlib import Path
-import os
 
-# 确保能导入根目录的 db_manager
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from db_manager import db
+from data_access.db_manager import db
 
 def show_register_page():
     """显示物品登记页面"""
@@ -40,8 +34,7 @@ def show_register_page():
             st.error("❌ 物品名称和详细描述为必填项！")
         else:
             with st.spinner("正在保存登记信息..."):
-                # 调用你的 db_manager.py 中的 add_lost_item 方法
-                # 注意：你的 db_manager 里目前没有 contact_info 和 image 的处理，下面教你怎么改
+                # 调用数据访问层的 add_lost_item（contact_info 与图片均由 db_manager 处理）
                 success, msg = db.add_lost_item(
                     user_id=current_user['user_id'],
                     item_name=item_name,

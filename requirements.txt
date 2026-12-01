@@ -1,2 +1,30 @@
-torch 按GPU类型（cpu: pip3 install torch torchvision）
-pip install ultralytics opencv-python
+# SmartFind 依赖清单（Python 3.10）
+# 安装：pip install -r requirements.txt
+#
+# 注意 PyTorch 需按显卡情况单独装：
+#   CPU 版：  pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   CUDA 版： 到 https://pytorch.org/get-started/locally/ 选对应命令
+# 下面两行在已装好 torch 的环境里会直接跳过。
+
+# ---- 界面 ----
+streamlit>=1.30
+
+# ---- 深度学习框架 ----
+torch>=2.0
+torchvision>=0.15
+
+# ---- 目标检测 ----
+ultralytics>=8.0        # YOLOv8 预训练权重与推理
+opencv-python>=4.8      # BGR/RGB 通道转换、图像预处理
+
+# ---- 图文检索 ----
+# OpenAI CLIP 官方包未发布到 PyPI，必须从 GitHub 装：
+#   pip install git+https://github.com/openai/CLIP.git
+clip @ git+https://github.com/openai/CLIP.git
+
+# ---- 数据处理 ----
+pillow>=9.5
+pandas>=2.0
+
+# ---- 可选：中文查询的在线翻译兜底（词典未命中时才用；未装不影响主流程）----
+deep-translator>=1.11

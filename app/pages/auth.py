@@ -1,10 +1,7 @@
 import streamlit as st
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from db_manager import db
+from config import ADMIN_INVITE_CODE
+from data_access.db_manager import db
 
 def show_auth_page():
     # ==========================================
@@ -131,8 +128,8 @@ def show_auth_page():
                 submit_reg = st.form_submit_button("注册账号")
 
                 if submit_reg:
-                    # 判断邀请码是否为 smartfind2026
-                    role_to_assign = "admin" if admin_code == "smartfind2026" else "user"
+                    # 邀请码优先读环境变量 SMARTFIND_ADMIN_CODE，默认值与旧版一致
+                    role_to_assign = "admin" if admin_code == ADMIN_INVITE_CODE else "user"
                     
                     # 调用数据库注册（传入计算好的角色）
                     success, msg = db.register(new_user, new_phone, new_sid, new_pw, role=role_to_assign)
