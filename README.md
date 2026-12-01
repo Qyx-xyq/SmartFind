@@ -10,8 +10,8 @@
 ##### |
 ##### ├──web
 ##### | |- main_app.py       总入口，负责界面跳转
-##### | |- smartfind_app.py  搜索界面
 ##### | |- auth_app.py       登录/注册界面
+##### | |- smartfind_app.py  搜索界面
 ##### | |- item_register.py  物品登记界面
 ##### | |- admin.py          管理员界面
 ##### | └─ data              监控图片文件
