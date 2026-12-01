@@ -42,7 +42,6 @@ from core.text_norm import ZH2EN
 
 LABELS_CSV = DATA_DIR / "eval_labels.csv"
 INIT_QUERIES = ["背包", "水杯", "手机"]
-
 # ---------------------------------------------------------------- 文本策略
 TEMPLATES = {
     "baseline": ["a surveillance camera view of a {q} in a room"],
@@ -79,7 +78,8 @@ def to_english(query: str) -> str:
 
 
 # ---------------------------------------------------------------- 标注模板
-def init_labels():
+def init_labels(queries=None):
+    queries = queries or INIT_QUERIES
     images = sorted(p.stem for p in IMAGE_DIR.glob("*.jpg"))
     if not images:
         print(f"图库为空：{IMAGE_DIR}")
@@ -88,12 +88,14 @@ def init_labels():
     with open(LABELS_CSV, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["query", "image", "label"])
-        for q in INIT_QUERIES:
+        for q in queries:
             for img in images:
                 w.writerow([q, img, ""])
     print(f"已生成标注模板：{LABELS_CSV}")
-    print(f"共 {len(INIT_QUERIES)} 个查询 × {len(images)} 张图 = {len(INIT_QUERIES)*len(images)} 行")
-    print("请把 label 列填 1（这张图里有该物品）或 0（没有），留空的会跳过。")
+    print(f"共 {len(queries)} 个查询 × {len(images)} 张图 = {len(queries)*len(images)} 行")
+    print(f"查询词：{', '.join(queries)}")
+    print("只需填需要的行：每个查询挑 8~10 张（含 4 张以上正样本 + 几张负样本）即可，")
+    print("label 填 1（有该物品）或 0（没有），留空的自动跳过。")
 
 
 def load_labels(path=None):
@@ -206,10 +208,13 @@ def main():
     ap.add_argument("--all", action="store_true", help="四种策略全部跑并对比")
     ap.add_argument("--model", default=CLIP_MODEL_NAME, help="CLIP 规格，如 ViT-B/16")
     ap.add_argument("--labels", default=None, help="自定义标注文件路径（默认为 data/eval_labels.csv）")
+    ap.add_argument("--queries", default=None,
+                    help="生成标注模板时的查询词，逗号分隔，如：背包,水杯,雨伞,手机")
     args = ap.parse_args()
 
     if args.init:
-        init_labels()
+        qs = [s.strip() for s in args.queries.split(",")] if args.queries else None
+        init_labels(qs)
         return
 
     labels = load_labels(args.labels)
