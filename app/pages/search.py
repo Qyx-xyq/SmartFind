@@ -126,7 +126,6 @@ def load_candidates() -> List[Candidate]:
 @st.cache_resource(show_spinner=False)
 def get_engine():
     from core.detector import YOLODetector
-<<<<<<< HEAD
     from core.matcher import CLIPMatcher, EnhancedMatcher
 
     YOLO_IMGSZ = 1280  # 第2步改进：4K 监控图小目标召回（恢复原校准参数）
@@ -136,12 +135,6 @@ def get_engine():
     # EnhancedMatcher：在 CLIPMatcher 基础上加多译法扩展、背景锚定防误报、
     # 颜色一致性门控（见 CLIP.py），检索准确性优于裸 CLIPMatcher
     matcher = EnhancedMatcher(base.model, base.preprocess, base.device)
-=======
-    from core.matcher import CLIPMatcher
-
-    detector = YOLODetector(model_path=str(YOLO_WEIGHTS), conf_threshold=YOLO_CONF)
-    matcher = CLIPMatcher(threshold=DEFAULT_THRESHOLD)
->>>>>>> origin/main
     return detector, matcher
 
 _CROP_CACHE: dict = {}
@@ -161,7 +154,6 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     detector, matcher = get_engine()
     matcher.threshold = threshold
 
-<<<<<<< HEAD
     # GroundingDINO 视觉预过滤（准确性钩子）：对 CLIP 语义混淆最严重、
     # 且 GD 检测已验证可靠的类别，先用开放词汇检测判断每张图里是否真有
     # 该物体；没检出的（空桌椅图）不进入检索池。其它类别保持原链路。
@@ -169,7 +161,10 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     gd_allowed = None
     try:
         from core.locator import gd_detect
-        if query in GD_FILTER_QUERIES:
+        from YOLO import get_gd
+        # 未安装 transformers / 未下载 GD 权重的机器（如部分 Windows）上
+        # get_gd() 返回 None，此时跳过预过滤，保持原检索链路不受影响
+        if query in GD_FILTER_QUERIES and get_gd() is not None:
             gd_allowed = set()
             for cand in candidates:
                 if gd_detect(query, str(cand.path) if cand.path else cand.key,
@@ -178,19 +173,14 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     except Exception:
         gd_allowed = None
 
-=======
->>>>>>> origin/main
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
 
     for cand in candidates:
-<<<<<<< HEAD
         # GD 判定为"无目标物体"的图，不进入检索结果
         if gd_allowed is not None and cand.key not in gd_allowed:
             continue
-=======
->>>>>>> origin/main
         try:
             crops = crops_for(detector, cand) if use_yolo else []
         except Exception:
@@ -212,12 +202,9 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         return {"q": query, "items": [], "best": 0.0, "n_hit": 0,
                 "n_lib": len(candidates), "msg": res["message"], "status": "error"}
 
-<<<<<<< HEAD
     # matcher 级整体判定：查询被判未找到时所有图不再标命中（防形状巧合误报）
     query_found = bool(res.get("is_found", True))
 
-=======
->>>>>>> origin/main
     idx_by_id = {id(crop): owner[i] for i, crop in enumerate(pool)}
     grouped: dict = {}
     for crop, score in res["top_k_results"]:
@@ -233,26 +220,19 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         cand = info[key]["cand"]
         items.append({
             "key": key, "label": cand.label, "source": cand.source,
-<<<<<<< HEAD
             "score": best_score, "hit": best_score >= threshold and query_found,
-=======
-            "score": best_score, "hit": best_score >= threshold,
->>>>>>> origin/main
             "thumb": best_crop, "full": cand.image,
             "n_crops": info[key]["n_crops"], "detected": info[key]["detected"],
             "debug": hits[:4],
         })
 
     items.sort(key=lambda r: r["score"], reverse=True)
-<<<<<<< HEAD
     # 命中过滤（准确性钩子 C）：命中或贴阈值(≥thr-0.005)的保留，
     # 其余低分杂图不再展示；水杯类已做 GD 预过滤，全部保留不砍
     if query not in GD_FILTER_QUERIES:
         kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
         if kept and len(kept) < len(items):
             items = kept
-=======
->>>>>>> origin/main
     best = items[0]["score"] if items else 0.0
     n_hit = sum(1 for r in items if r["hit"])
     return {
