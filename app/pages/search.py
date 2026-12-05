@@ -194,6 +194,11 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         detected = bool(crops)
         if not crops:
             crops = [cand.image]
+        else:
+            # 整图兜底：特写/旋转/俯拍等场景 YOLO 裁片可能全部失真（裁出
+            # 椅腿、地砖等碎片），把整图也加入打分池，与裁片一起取最高分，
+            # 避免好分数被坏裁片埋没
+            crops = crops + [cand.image]
         info[cand.key] = {"cand": cand, "n_crops": len(crops), "detected": detected}
         for crop in crops:
             pool.append(crop)
