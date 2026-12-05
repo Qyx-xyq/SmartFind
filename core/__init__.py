@@ -1,3 +1,7 @@
+<<<<<<< HEAD
+# -*- coding: utf-8 -*-
+"""core 算法层：detector（M4 YOLO）+ matcher（M5 CLIP）+ text_norm（M5 文本）。"""
+=======
 """
 SmartFind 算法层
 -----------------
@@ -14,3 +18,4 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
+>>>>>>> origin/main

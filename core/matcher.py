@@ -1,3 +1,14 @@
+<<<<<<< HEAD
+# -*- coding: utf-8 -*-
+"""兼容转发壳 —— 真正实现已合并到根目录 CLIP.py。
+
+为不改动已定稿的网页（app/pages/search.py 只认 core.matcher），
+本文件保留下来，仅把符号从 CLIP.py 转发出去。算法改动请编辑 CLIP.py。
+"""
+from CLIP import (  # noqa: F401
+    CLIPMatcher, EnhancedMatcher, load_clip_model, THRESHOLD, MARGIN,
+)
+=======
 # ==========================================
 # 解决 Mac 系统下 OpenMP 库冲突导致的崩溃
 # 必须放在所有 import 的最前面！
@@ -90,3 +101,4 @@ class CLIPMatcher:
             
         except Exception as e:
             return {"status": "error", "is_found": False, "message": f"图像编码或匹配失败: {str(e)}", "best_score": 0.0, "top_k_results": []}
+>>>>>>> origin/main
