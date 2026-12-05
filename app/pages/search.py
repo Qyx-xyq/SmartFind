@@ -2,6 +2,14 @@
 慧眼寻物 SmartFind —— 正式版图文检索界面（YOLO + CLIP 真实推理，无假数据）
 =========================================================================
 放置位置：app/pages/search.py
+
+【本次 UI 改版 v2（相对原文件）】
+  1. 历史记录 → 下拉式：一个下拉框列出最近检索，选中即自动重新检索（原来的折叠列表已删除）
+  2. 「搜索」按钮移到搜索栏最右侧，与输入框同一行（原来是输入框下方通栏按钮）
+  3. 「慧眼识物」LOGO 摆正：去掉 .brand 上的 transform: rotate(-3deg)
+  4. 「检索设置」整体上移到「备选图片」九宫格正上方
+  5. 右上角灰色头像改为可点击按钮 → 跳转「我的搜索记录」页（app/pages/my_history.py）
+
 路径与阈值全部来自 config.py，不再硬编码 web/test_images 之类的相对路径。
 """
 
@@ -13,6 +21,7 @@ import html
 import io
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -28,6 +37,7 @@ from config import (
     DEFAULT_TOP_K,
     GRID_SLOTS,
 )
+from data_access.db_manager import db
 
 # ============================================================================
 # 配置
@@ -40,6 +50,11 @@ LIBRARY_DIRS = [IMAGE_DIR]
 DEFAULT_THRESHOLD = CLIP_THRESHOLD
 DEFAULT_TOPK = DEFAULT_TOP_K
 LOGO_PATHS = [LOGO_PATH]
+
+# 历史记录：一次最多保留多少条
+HISTORY_LIMIT = 20
+# 下拉框未选中任何历史时的占位文案
+PICK_NONE = "— 选择一条历史记录，快速重新检索 —"
 
 # ============================================================================
 # ★ 数据源适配层
@@ -61,9 +76,11 @@ def scan_images(directory: Path) -> List[Path]:
     for ext in IMAGE_EXTS:
         found.extend(glob.glob(str(directory / f"*{ext}")))
         found.extend(glob.glob(str(directory / f"*{ext.upper()}")))
+
     out, seen = [], set()
     for p in sorted(found):
-        if p in seen: continue
+        if p in seen:
+            continue
         seen.add(p)
         try:
             if os.path.getsize(p) > 0:
@@ -92,7 +109,8 @@ def load_candidates_from_dir(directory: Path, source: str = "admin_upload") -> L
     items = []
     for p in scan_images(directory):
         c = candidate_from_path(p, source=source)
-        if c: items.append(c)
+        if c:
+            items.append(c)
     return items
 
 
@@ -109,6 +127,7 @@ def load_candidates() -> List[Candidate]:
 def get_engine():
     from core.detector import YOLODetector
     from core.matcher import CLIPMatcher
+
     detector = YOLODetector(model_path=str(YOLO_WEIGHTS), conf_threshold=YOLO_CONF)
     matcher = CLIPMatcher(threshold=DEFAULT_THRESHOLD)
     return detector, matcher
@@ -160,7 +179,8 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     grouped: dict = {}
     for crop, score in res["top_k_results"]:
         key = idx_by_id.get(id(crop))
-        if key is None: continue
+        if key is None:
+            continue
         grouped.setdefault(key, []).append((crop, float(score)))
 
     items = []
@@ -220,29 +240,62 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"],
 }
 [data-testid="stVerticalBlock"] { gap: .45rem; }
 
-/* ---------- 左上 LOGO（贴纸效果） ---------- */
+/* ---------- 左上 LOGO（★ 改版 3：已摆正，不再 -3° 旋转） ---------- */
 .brand {
     position: fixed; left: 38px; top: 22px; z-index: 9;
     padding: 10px 14px; background: rgba(255,255,255,.97);
     border: 1.5px solid #d6e8fb; border-radius: 16px;
     box-shadow: 0 10px 26px rgba(31,86,153,.12);
-    transform: rotate(-3deg);
+    transform: none;              /* 原为 rotate(-3deg)，现在水平端正 */
 }
 .brand img { height: 62px; display: block; }
 .brand .txt { font-size: 19px; font-weight: 700; color: #1d63b8; letter-spacing: .5px; }
 
-/* ---------- 右上头像 ---------- */
-.avatar {
-    position: fixed; right: 42px; top: 30px; z-index: 9;
-    width: 54px; height: 54px; border-radius: 50%;
-    background: linear-gradient(180deg, #ffffff, #eaf4ff);
-    border: 2px solid #d6e8fb; box-shadow: 0 8px 20px rgba(31,86,153,.13);
-    display: flex; align-items: center; justify-content: center;
+/* ---------- 右上角灰头像（★ 改版 5：可点击，跳「我的搜索记录」） ---------- */
+/* Streamlit 会给带 key 的元素容器加上 st-key-<key> 类，这里两种落点都兼容 */
+[class*="st-key-avatar_btn"] {
+    position: fixed !important; right: 42px !important; top: 30px !important;
+    z-index: 10 !important; width: 54px !important; height: 54px !important;
+    min-width: 54px !important;
+}
+div[class*="st-key-avatar_btn"] [data-testid="stButton"] { width: 54px !important; }
+[class*="st-key-avatar_btn"] button,
+button[class*="st-key-avatar_btn"] {
+    width: 54px !important; height: 54px !important; min-height: 54px !important;
+    padding: 0 !important; overflow: hidden !important;
+    border-radius: 50% !important; border: 2px solid #d6e8fb !important;
+    background-color: #f1f5fb !important;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b98a8' stroke-width='1.6' stroke-linecap='round'><circle cx='12' cy='8.2' r='3.6'/><path d='M4.6 20c1.2-3.9 4-5.8 7.4-5.8s6.2 1.9 7.4 5.8'/></svg>") !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    background-size: 29px 29px !important;
+    box-shadow: 0 8px 20px rgba(31,86,153,.13) !important;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease !important;
+}
+[class*="st-key-avatar_btn"] button p,
+button[class*="st-key-avatar_btn"] p { font-size: 0 !important; color: transparent !important; }
+[class*="st-key-avatar_btn"] button:hover,
+button[class*="st-key-avatar_btn"]:hover {
+    transform: translateY(-1px) !important;
+    border-color: #9cc4ea !important;
+    box-shadow: 0 12px 26px rgba(31,86,153,.22) !important;
+}
+[class*="st-key-avatar_btn"] button:focus,
+button[class*="st-key-avatar_btn"]:focus {
+    box-shadow: 0 8px 20px rgba(31,86,153,.13) !important;
+    border-color: #9cc4ea !important;
 }
 
-/* ---------- 搜索胶囊 ---------- */
+/* ---------- 搜索栏：输入框 + 最右侧「搜索」按钮（★ 改版 2） ---------- */
 [data-testid="stForm"] { border: none !important; padding: 0 !important; background: transparent !important; }
-.st-key-search [data-testid="stTextInput"] :is([data-baseweb="input"], .react-aria-TextField > div) {
+div[class*="st-key-search"] [data-testid="stHorizontalBlock"] {
+    gap: 10px !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+}
+div[class*="st-key-search"] [data-testid="stColumn"] { min-width: 0 !important; }
+
+div[class*="st-key-search"] [data-testid="stTextInput"] :is([data-baseweb="input"], .react-aria-TextField > div) {
     position: relative !important; height: 56px !important;
     display: flex !important; align-items: center !important;
     border-radius: 30px !important; border: 1.6px solid #8ab4e0 !important;
@@ -251,18 +304,50 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"],
     background-repeat: no-repeat; background-position: 20px center; background-size: 19px 19px;
     box-shadow: 0 4px 18px rgba(47,116,208,.07) !important;
 }
-.st-key-search input {
+div[class*="st-key-search"] input {
     height: 100% !important; border: none !important;
-    padding: 0 22px 0 50px !important; font-size: 15px !important;
+    padding: 0 20px 0 50px !important; font-size: 15px !important;
+    background: transparent !important;
 }
-[data-testid="stTextInput"] label { display: none !important; }
+div[class*="st-key-search"] [data-testid="stTextInput"] label { display: none !important; }
 
-/* ---------- 分区标题与历史记录 ---------- */
+/* 「搜索」按钮：紧贴输入框右侧，同高胶囊 */
+div[class*="st-key-search"] [data-testid="stFormSubmitButton"] { width: 100% !important; margin: 0 !important; }
+div[class*="st-key-search"] [data-testid="stFormSubmitButton"] > button {
+    width: 100% !important; height: 56px !important; min-height: 56px !important;
+    padding: 0 10px !important; border: none !important; border-radius: 30px !important;
+    background: linear-gradient(135deg, #5b9be6 0%, #2f74d0 100%) !important;
+    color: #ffffff !important; font-size: 15px !important; font-weight: 600 !important;
+    letter-spacing: 1px !important; white-space: nowrap !important;
+    box-shadow: 0 8px 18px rgba(47,116,208,.26) !important;
+    transition: transform .16s ease, box-shadow .16s ease, background .16s ease !important;
+}
+div[class*="st-key-search"] [data-testid="stFormSubmitButton"] > button:hover {
+    background: linear-gradient(135deg, #6aa6ea 0%, #2b6ac2 100%) !important;
+    color: #ffffff !important; transform: translateY(-1px) !important;
+    box-shadow: 0 10px 22px rgba(47,116,208,.34) !important;
+}
+div[class*="st-key-search"] [data-testid="stFormSubmitButton"] > button p { font-size: 15px !important; }
+
+/* ---------- 历史记录下拉框（★ 改版 1） ---------- */
+div[class*="st-key-hist_pick"] { margin-top: 2px !important; }
+div[class*="st-key-hist_pick"] [data-testid="stSelectbox"] label { display: none !important; }
+div[class*="st-key-hist_pick"] [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+    min-height: 46px !important;
+    border-radius: 14px !important;
+    border: 1.5px solid #dbe9f8 !important;
+    background-color: #f7fbff !important;
+    padding-left: 42px !important;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236e93bd' stroke-width='1.8' stroke-linecap='round'><circle cx='12' cy='12' r='8.4'/><polyline points='12 7.6 12 12 15 14'/></svg>") !important;
+    background-repeat: no-repeat !important;
+    background-position: 14px center !important;
+    background-size: 17px 17px !important;
+    font-size: 14px !important;
+}
+
+/* ---------- 分区标题 ---------- */
 .sec { display: flex; justify-content: space-between; margin: 20px 2px 8px; font-size: 13.5px; color: #4a6d94; }
 .sec .count { color: #93a9c2; font-size: 12.5px; }
-.hist { display: flex; flex-direction: column; gap: 2px; }
-.hrow { display: flex; justify-content: space-between; padding: 11px 16px; font-size: 14.5px; border-radius: 8px; }
-.hrow.odd { background: #f1f8ff; }
 
 /* ---------- 结果九宫格 ---------- */
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 4px; }
@@ -270,19 +355,40 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"],
 .tile img { width: 100%; height: 100%; object-fit: cover; }
 .tile .chip { position: absolute; top: 6px; right: 6px; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(47,116,208,.94); color: #fff; }
 .tile.empty { background: #fbfdff; border: 1.5px dashed #c5d8ea; color: #b9c9d9; }
+
+/* ---------- 「我的搜索记录」页 ---------- */
+.page-title { font-size: 20px; font-weight: 700; color: #1d63b8; letter-spacing: .5px; line-height: 1.4; }
+.stat { display: flex; gap: 10px; margin: 10px 0 14px; }
+.stat > div { flex: 1; background: #f5faff; border: 1px solid #e2eefb; border-radius: 14px; padding: 12px 14px; }
+.stat b { display: block; font-size: 19px; color: #1d63b8; line-height: 1.3; }
+.stat span { font-size: 12.5px; color: #8ba4bf; }
+.rec { display: grid; grid-template-columns: 104px 1fr 58px 64px; align-items: center; gap: 8px;
+       padding: 11px 14px; border-radius: 10px; font-size: 14px; }
+.rec.odd { background: #f2f8ff; }
+.rec-time { color: #8ba4bf; font-size: 12.5px; }
+.rec-q { color: #24384d; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-score { color: #2f74d0; font-weight: 700; font-size: 13px; text-align: right; }
+.rec-s { font-size: 12px; padding: 3px 6px; border-radius: 999px; text-align: center; }
+.rec-s.ok { background: #e4f7ec; color: #1b9c5a; }
+.rec-s.no { background: #eef2f7; color: #7c8fa4; }
+.rec-s.err { background: #fdeaea; color: #d1564f; }
+.empty-tip { padding: 26px 14px; text-align: center; color: #9db0c4; font-size: 14px; }
 </style>
 """
 
 @st.cache_data(show_spinner=False)
 def _logo_b64(path_str: str, max_w: int = 520) -> Optional[str]:
-    if not os.path.exists(path_str): return None
+    if not os.path.exists(path_str):
+        return None
     try:
         im = Image.open(path_str).convert("RGB")
         bg = Image.new("RGB", im.size, (255, 255, 255))
         diff = ImageChops.difference(im, bg).convert("L").point(lambda v: 255 if v > 12 else 0)
         box = diff.getbbox()
-        if box: im = im.crop(box)
-        if im.width > max_w: im = im.resize((max_w, round(im.height * max_w / im.width)), Image.LANCZOS)
+        if box:
+            im = im.crop(box)
+        if im.width > max_w:
+            im = im.resize((max_w, round(im.height * max_w / im.width)), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, format="PNG")
         return base64.b64encode(buf.getvalue()).decode()
@@ -293,7 +399,8 @@ def _b64_image(img: Image.Image, max_side: int = 460, quality: int = 82) -> str:
     im = img.convert("RGB")
     w, h = im.size
     scale = max_side / max(w, h)
-    if scale < 1: im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+    if scale < 1:
+        im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=quality)
     return base64.b64encode(buf.getvalue()).decode()
@@ -315,116 +422,229 @@ def _grid_html(items: List[dict], slots: int = GRID_SLOTS, show_full: bool = Fal
     return f'<div class="grid">{"".join(tiles)}</div>'
 
 # ============================================================================
+# 公共头部：LOGO / 头像（my_history.py 也会 import 复用）
+# ============================================================================
+def render_brand() -> None:
+    """左上角品牌 LOGO（端正显示）。"""
+    logo_b64 = None
+    for p in LOGO_PATHS:
+        logo_b64 = _logo_b64(str(p))
+        if logo_b64:
+            break
+    if logo_b64:
+        st.markdown(
+            f'<div class="brand"><img src="data:image/png;base64,{logo_b64}"></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown('<div class="brand"><span class="txt">慧眼寻物 SmartFind</span></div>',
+                    unsafe_allow_html=True)
+
+
+def render_avatar() -> None:
+    """右上角灰色头像按钮：点击 → 我的搜索记录。
+
+    用真正的 st.button 承载点击（HTML <div> 无法回调 Python），
+    再用 CSS 把它做成固定位置的圆形灰头像。
+    """
+    if st.button(" ", key="avatar_btn", help="我的搜索记录"):
+        st.session_state["page"] = "history"
+        st.rerun()
+
+# ============================================================================
+# 历史记录读写
+# ============================================================================
+def _current_user_id() -> Optional[int]:
+    user = st.session_state.get("user_info") or {}
+    return user.get("user_id")
+
+
+def save_search_record(query: str, status: str, best: Optional[float]) -> None:
+    """把这次检索写入数据库（失败不影响主流程）。"""
+    uid = _current_user_id()
+    if not uid:
+        return
+    try:
+        db.add_search_record(uid, query, status, best)
+    except Exception:
+        pass
+
+
+def clear_history(ss) -> None:
+    """清空当前会话 + 当前用户在数据库里的搜索记录。"""
+    ss["history"] = []
+    ss["result"] = None
+    ss["_last_pick"] = None
+    if "hist_pick" in ss:
+        del ss["hist_pick"]
+    uid = _current_user_id()
+    if uid:
+        try:
+            db.clear_user_search_history(uid)
+        except Exception:
+            pass
+
+
+def _apply_pre_run_requests(ss) -> None:
+    """在「任何控件被创建之前」处理上一轮挂起的请求。
+
+    Streamlit 的控件只要在本轮脚本里创建过，就不允许再改写它的 session_state，
+    所以「清空历史」「检索后复位下拉框」都推迟到下一轮开头执行。
+    """
+    if ss.get("_clear_requested"):
+        ss["_clear_requested"] = False
+        clear_history(ss)
+
+    if ss.get("_reset_hist_pick"):
+        ss["_reset_hist_pick"] = False
+        if "hist_pick" in ss:
+            del ss["hist_pick"]
+        ss["_last_pick"] = None
+
+# ============================================================================
 # 页面装配
 # ============================================================================
 def main() -> None:
-    # st.set_page_config(page_title="慧眼寻物 SmartFind", page_icon="🔍", layout="centered")
     st.markdown(CSS, unsafe_allow_html=True)
 
     ss = st.session_state
     ss.setdefault("history", [])
     ss.setdefault("result", None)
     ss.setdefault("pending", None)
-    ss.setdefault("hist_open", True)
     ss.setdefault("top_k", DEFAULT_TOPK)
     ss.setdefault("threshold", DEFAULT_THRESHOLD)
     ss.setdefault("use_yolo", True)
     ss.setdefault("show_full", False)
-    ss.setdefault("show_debug", False)
+    ss.setdefault("page", "search")
+    ss.setdefault("_last_pick", None)
+    ss.setdefault("_clear_requested", False)
+    ss.setdefault("_reset_hist_pick", False)
 
-    # 顶部 LOGO 和头像
-    logo_b64 = None
-    for p in LOGO_PATHS:
-        logo_b64 = _logo_b64(str(p))
-        if logo_b64: break
-    if logo_b64:
-        st.markdown(f'<div class="brand"><img src="data:image/png;base64,{logo_b64}"></div>', unsafe_allow_html=True)
-    else:
-        st.markdown('<div class="brand"><span class="txt">慧眼寻物 SmartFind</span></div>', unsafe_allow_html=True)
+    # ★ 必须先处理挂起请求，再创建任何控件
+    _apply_pre_run_requests(ss)
 
-    st.markdown('<div class="avatar"><svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="#8b98a8" stroke-width="1.6"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.6 20c1.2-3.9 4-5.8 7.4-5.8s6.2 1.9 7.4 5.8"/></svg></div>', unsafe_allow_html=True)
+    # 顶部 LOGO + 右上角头像
+    render_brand()
+    render_avatar()
 
-    # 搜索栏
+    candidates = load_candidates()
+    trigger: Optional[str] = None
+
+    # ================= 搜索栏：输入框 + 右侧「搜索」 =================
     with st.container(key="search"):
         with st.form("search_form", clear_on_submit=False):
-            query = st.text_input("q", value="", label_visibility="collapsed", placeholder="输入名称、特征，搜索失物")
-            submitted = st.form_submit_button("搜索")
+            col_in, col_btn = st.columns([1, 0.24], vertical_alignment="center", gap="small")
+            with col_in:
+                query = st.text_input("q", value="", label_visibility="collapsed",
+                                      placeholder="输入名称、特征，搜索失物")
+            with col_btn:
+                submitted = st.form_submit_button("搜索", use_container_width=True)
 
     if submitted:
         text = (query or "").strip()
         if not text:
             st.warning("请先输入物品名称或特征，例如「红色双肩包」。")
         else:
-            ss.history.insert(0, {"q": text, "status": "查询中", "score": None})
-            ss.history = ss.history[:8]
-            ss.pending = text
-            st.rerun()
+            trigger = text
 
-    candidates = load_candidates()
-
-    # 历史记录
+    # ================= 历史记录（★ 下拉式） =================
+    hist = ss.history
     head_l, head_r = st.columns([4, 1], vertical_alignment="center")
     with head_l:
-        st.markdown('<div class="sec" style="margin:18px 2px 4px">历史记录</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec" style="margin:16px 2px 2px">历史记录'
+            f'<span class="count">最近 {len(hist)} 条 · 选中即重新检索</span></div>',
+            unsafe_allow_html=True,
+        )
     with head_r:
-        if st.button("折叠" if ss.hist_open else "展开", use_container_width=True, key="hist_toggle_btn"):
-            ss.hist_open = not ss.hist_open
+        if st.button("清空", key="hist_clear_btn", use_container_width=True, help="清空我的搜索记录"):
+            ss["_clear_requested"] = True
             st.rerun()
 
-    if ss.hist_open:
-        if ss.history:
-            rows = []
-            for i, h in enumerate(ss.history):
-                cls = {"已找到": "s-ok", "查询中": "s-run"}.get(h["status"], "s-no")
-                rows.append(f'<div class="hrow{" odd" if i % 2 == 0 else ""}"><span class="q">{html.escape(h["q"])}</span><span class="s {cls}">{h["status"]}</span></div>')
-            st.markdown(f'<div class="hist">{"".join(rows)}</div>', unsafe_allow_html=True)
-        else:
-            st.markdown('<div class="hist"><div class="hrow odd"><span class="q" style="color:#a8b6c6">暂无搜索记录</span><span class="s s-no">—</span></div></div>', unsafe_allow_html=True)
+    labels: List[str] = [PICK_NONE]
+    qmap: dict = {}
+    for h in hist:
+        label = f'「{h["q"]}」 · {h["status"]} · {h.get("ts", "")}'
+        if label in qmap:
+            continue
+        labels.append(label)
+        qmap[label] = h["q"]
 
-    # 执行查询
-    if ss.pending:
-        pending = ss.pending
-        ss.pending = None
+    picked = st.selectbox("历史记录", labels, index=0, key="hist_pick",
+                          label_visibility="collapsed")
+
+    if picked != PICK_NONE and picked != ss.get("_last_pick"):
+        ss["_last_pick"] = picked
+        if trigger is None:
+            trigger = qmap.get(picked)
+
+    # 来自「我的搜索记录」页的「重新检索」请求
+    if trigger is None and ss.get("pending"):
+        trigger = ss["pending"]
+    ss["pending"] = None
+
+    # ================= 执行检索 =================
+    if trigger:
         with st.spinner("正在比对照片区…"):
             try:
-                result = run_search(pending, candidates, use_yolo=ss.use_yolo, top_k=ss.top_k, threshold=ss.threshold)
+                result = run_search(trigger, candidates, use_yolo=ss.use_yolo,
+                                    top_k=ss.top_k, threshold=ss.threshold)
             except Exception as exc:
-                result = {"q": pending, "items": [], "best": 0.0, "n_hit": 0, "n_lib": len(candidates), "status": "error", "msg": f"检索失败：{exc}"}
-        ss.result = result
-        for h in ss.history:
-            if h["q"] == pending and h["status"] == "查询中":
-                h["status"] = "已找到" if result["n_hit"] else ("出错" if result["status"] == "error" else "未找到")
-                h["score"] = result["best"]
-                break
+                result = {"q": trigger, "items": [], "best": 0.0, "n_hit": 0,
+                          "n_lib": len(candidates), "status": "error",
+                          "msg": f"检索失败：{exc}"}
+        result["q"] = trigger
+        ss["result"] = result
+
+        status = "已找到" if result["n_hit"] else ("出错" if result.get("status") == "error" else "未找到")
+        ss["history"].insert(0, {
+            "q": trigger,
+            "status": status,
+            "score": result["best"],
+            "ts": datetime.now().strftime("%m-%d %H:%M"),
+        })
+        ss["history"] = ss["history"][:HISTORY_LIMIT]
+        save_search_record(trigger, status, result["best"])
+        # 下拉框在下一轮复位到占位项，这样同一条记录还能再选一次
+        ss["_reset_hist_pick"] = True
         st.rerun()
 
-    result = ss.result
+    # ================= 检索设置（★ 移到九宫格正上方） =================
+    with st.expander("⚙️ 检索设置", expanded=False):
+        ss["top_k"] = int(st.slider("返回图片数量", 4, 16, int(ss["top_k"]), 4))
+        ss["threshold"] = float(st.slider("相似度阈值", 0.05, 0.60, float(ss["threshold"]), 0.01))
+        ss["use_yolo"] = st.toggle("启用 YOLO 裁片", value=ss["use_yolo"])
+        ss["show_full"] = st.toggle("图块显示原始照片", value=ss["show_full"])
+        st.caption("改动参数后，重新点击「搜索」或在下拉框里选一条历史记录即可生效。")
 
-    # 结果展示区
+    # ================= 结果展示区 =================
+    result = ss["result"]
     if result and result["status"] in ("error", "empty") and not result["items"]:
         (st.error if result["status"] == "error" else st.info)(result["msg"])
-        st.markdown(f'<div class="sec">备选图片<span class="count">图库 {result["n_lib"]} 张</span></div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec">备选图片<span class="count">图库 {result["n_lib"]} 张</span></div>',
+            unsafe_allow_html=True,
+        )
         st.markdown(_grid_html([]), unsafe_allow_html=True)
     elif result and result["items"]:
         items = result["items"]
-        for it in items: it["hit"] = it["score"] >= ss.threshold
+        for it in items:
+            it["hit"] = it["score"] >= ss["threshold"]
         n_hit = sum(1 for it in items if it["hit"])
-
-        st.markdown(f'<div class="sec">备选图片<span class="count">按匹配度排序 · 图库 {result["n_lib"]} 张</span></div>', unsafe_allow_html=True)
-        st.markdown(_grid_html(items, ss.top_k, ss.show_full), unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec">备选图片'
+            f'<span class="count">当前检索「{html.escape(result.get("q", ""))}」 · '
+            f'命中 {n_hit} 张 · 图库 {result["n_lib"]} 张</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(_grid_html(items, ss["top_k"], ss["show_full"]), unsafe_allow_html=True)
     else:
-        st.markdown(f'<div class="sec">备选图片<span class="count">图库 {len(candidates)} 张</span></div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="sec">备选图片<span class="count">图库 {len(candidates)} 张</span></div>',
+            unsafe_allow_html=True,
+        )
         st.markdown(_grid_html([]), unsafe_allow_html=True)
 
-    # 检索设置
-    with st.expander("检索设置", expanded=False):
-        ss.top_k = int(st.slider("返回图片数量", 4, 16, int(ss.top_k), 4))
-        ss.threshold = float(st.slider("相似度阈值", 0.05, 0.60, float(ss.threshold), 0.01))
-        ss.use_yolo = st.toggle("启用 YOLO 裁片", value=ss.use_yolo)
-        ss.show_full = st.toggle("图块显示原始照片", value=ss.show_full)
-        if st.button("清空历史"):
-            ss.history, ss.result = [], None
-            st.rerun()
 
 if __name__ == "__main__":
     main()
