@@ -366,6 +366,20 @@ GD_QUERY_MAP = {
 GD_ASPECT_STRICT = {"水杯", "杯子", "保温杯"}  # 这些类需要严格宽高比过滤椅背误检
 
 
+def gd_cache_lookup(query, image_path):
+    """只查磁盘缓存、不加载模型，供无 GD 权重的机器使用。
+
+    返回：True/False = 缓存已判定有无目标；None = 缓存未命中。
+    三个水杯词与 gd_detect 同规则归一化到"水杯"。
+    """
+    cache_q = "水杯" if query in {"水杯", "杯子", "保温杯"} else query
+    disk = _load_gd_disk()
+    dk = f"{cache_q}|{os.path.basename(str(image_path))}"
+    if dk not in disk:
+        return None
+    return bool(_decode_gd_cache(disk[dk]))
+
+
 def _decode_gd_cache(v):
     """兼容旧单框格式 [box,score,label] 与新多框格式 [[box,score,label],...]。"""
     if not v:

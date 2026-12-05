@@ -161,15 +161,21 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     gd_allowed = None
     try:
         from core.locator import gd_detect
-        from YOLO import get_gd
-        # 未安装 transformers / 未下载 GD 权重的机器（如部分 Windows）上
-        # get_gd() 返回 None，此时跳过预过滤，保持原检索链路不受影响
-        if query in GD_FILTER_QUERIES and get_gd() is not None:
+        from YOLO import get_gd, gd_cache_lookup
+        if query in GD_FILTER_QUERIES:
             gd_allowed = set()
+            gd_ok = get_gd() is not None   # 未装 transformers/权重的机器为 False
             for cand in candidates:
-                if gd_detect(query, str(cand.path) if cand.path else cand.key,
-                             cand.image) is not None:
+                path = str(cand.path) if cand.path else cand.key
+                cached = gd_cache_lookup(query, path)
+                if cached is None:
+                    # 缓存未命中（如新上传的图）：
+                    # 本机有 GD → 现场推理判定；没有 → 不预过滤（留在池里）
+                    if gd_ok and gd_detect(query, path, cand.image) is not None:
+                        gd_allowed.add(cand.key)
+                elif cached:
                     gd_allowed.add(cand.key)
+                # cached 为 False：缓存已判定无目标 → 不进检索池
     except Exception:
         gd_allowed = None
 

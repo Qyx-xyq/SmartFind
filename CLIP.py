@@ -133,7 +133,7 @@ EXPANSION = {
 # 三场景模板：原监控模板 + 教室桌面 + 近景（三模板平均嵌入，R@1 提升）
 TEMPLATES = [
     "a surveillance camera view of a {} in a room",
-    "a photo of a {} on a desk",
+    "a photo of a {}",
     "a close-up photo of a {}",
 ]
 
@@ -281,6 +281,14 @@ class EnhancedMatcher:
         return (f / f.norm()).float()
 
     @torch.no_grad()
+    def encode_text_multi(self, texts):
+        """每条 prompt 单独编码成一行（不做平均），供 max-pooling 使用。"""
+        feats = [self.model.encode_text(clip.tokenize([t]).to(self.device))
+                 for t in texts]
+        m = torch.cat(feats).float()
+        return m / m.norm(dim=-1, keepdim=True)
+
+    @torch.no_grad()
     def encode_images(self, images, batch_size=64):
         """分批编码（防大图库一次性进 MPS 撑爆内存），返回归一化特征。"""
         feats = []
@@ -299,9 +307,17 @@ class EnhancedMatcher:
             return {"status": "error", "is_found": False, "message": "未收到候选子图",
                     "best_score": 0.0, "top_k_results": []}
         prompts = expanded_prompts(text_query)
-        tf = self.encode_text(prompts)
+        tfs = self.encode_text_multi(prompts)
         feats = self.encode_images(candidate_images)
-        scores = (tf.cpu() @ feats.T).tolist()
+        if feats.dim() == 1:
+            feats = feats.unsqueeze(0)
+        # max-pooling：每条 prompt×模板单独打分取最大（设计文档原方案）。
+        # 对比 mean-pooling：场景模板("on a desk"/"in a room")不再稀释物品信号，
+        # 空桌椅蹭分、暗色物品掉分的问题一并解决。
+        mat = (tfs.cpu() @ feats.T)
+        if mat.dim() == 1:
+            mat = mat.unsqueeze(1)
+        scores = mat.max(dim=0).values.tolist()
 
         # 颜色一致性门控（A优化）：
         # - 排序用"只罚不奖" pen = s + min(0, s-c)：对照色证据只压低
@@ -320,7 +336,10 @@ class EnhancedMatcher:
             opp_en = COLOR_ZH2EN[_COLOR_OPPOSITE[zh]]
             c_prompts = [re.sub(r"\b" + re.escape(en) + r"\b", opp_en, p_, flags=re.I)
                          for p_ in prompts]
-            cscores = (self.encode_text(c_prompts).cpu() @ feats.T).tolist()
+            cmat = (self.encode_text_multi(c_prompts).cpu() @ feats.T)
+            if cmat.dim() == 1:
+                cmat = cmat.unsqueeze(1)
+            cscores = cmat.max(dim=0).values.tolist()
             boost = [s_ + (s_ - c_) for s_, c_ in zip(scores, cscores)]
             scores = [s_ + min(0.0, s_ - c_) for s_, c_ in zip(scores, cscores)]
 
@@ -333,8 +352,10 @@ class EnhancedMatcher:
             found = bool(best >= self.threshold)
         else:
             # 开放词汇：分数需同时过阈值且明显高于背景锚点，防"形状巧合"误报
-            bg_tf = self.encode_text(BACKGROUND_ANCHORS)
-            bg_scores = (bg_tf.cpu() @ feats.T).tolist()
+            bg_mat = (self.encode_text_multi(BACKGROUND_ANCHORS).cpu() @ feats.T)
+            if bg_mat.dim() == 1:
+                bg_mat = bg_mat.unsqueeze(1)
+            bg_scores = bg_mat.max(dim=0).values.tolist()
             if boost is not None:
                 bb = max(boost)
                 found = bool(bb >= self.threshold and (bb - max(bg_scores)) >= MARGIN)
