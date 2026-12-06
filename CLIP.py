@@ -128,6 +128,8 @@ EXPANSION = {
     "眼镜": ["eyeglasses", "a pair of glasses"],
     "帽子": ["hat", "cap"],
     "书": ["book", "textbook"],
+    "笔袋": ["pencil case", "pencil pouch", "plush pencil pouch on a desk",
+             "stationery pouch", "pen bag"],
 }
 
 # 三场景模板：原监控模板 + 教室桌面 + 近景（三模板平均嵌入，R@1 提升）
