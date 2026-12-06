@@ -199,7 +199,8 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             # 椅腿、地砖等碎片），把整图也加入打分池，与裁片一起取最高分，
             # 避免好分数被坏裁片埋没
             crops = crops + [cand.image]
-        info[cand.key] = {"cand": cand, "n_crops": len(crops), "detected": detected}
+        info[cand.key] = {"cand": cand, "n_crops": len(crops),
+                          "detected": detected, "crops": crops}
         for crop in crops:
             pool.append(crop)
             owner.append(cand.key)
@@ -224,14 +225,24 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             continue
         grouped.setdefault(key, []).append((crop, float(score)))
 
+    from CLIP import SUPPORTED_CLASSES
     items = []
     for key, hits in grouped.items():
         hits.sort(key=lambda x: x[1], reverse=True)
         best_crop, best_score = hits[0]
         cand = info[key]["cand"]
+        # 逐图命中判定：is_found 原是全库级标志（任何图过线即 True），
+        # 会连带让"分数够但背景锚分差不够"的杂图混成命中。
+        # 开放词汇查询改为每张过线图用自己的裁片单独判 is_found。
+        if query not in SUPPORTED_CLASSES and best_score >= threshold:
+            _crops = info[key].get("crops") or [best_crop]
+            per_found = bool(matcher.match_images(query, _crops, top_k=1)
+                             .get("is_found", False))
+        else:
+            per_found = query_found
         items.append({
             "key": key, "label": cand.label, "source": cand.source,
-            "score": best_score, "hit": best_score >= threshold and query_found,
+            "score": best_score, "hit": best_score >= threshold and per_found,
             "thumb": best_crop, "full": cand.image,
             "n_crops": info[key]["n_crops"], "detected": info[key]["detected"],
             "debug": hits[:4],

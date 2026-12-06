@@ -23,7 +23,7 @@ import clip
 # 校准后的判定阈值（第3步：0.25→0.29，雨伞误报 37/45→17/45，F1 最优）
 THRESHOLD = 0.29
 # 开放词汇背景锚定边距：查询分数需比"空场景"锚点高出这么多
-MARGIN = 0.02
+MARGIN = 0.04  # 校准值：真目标下限(红书包bk_red_02 boost分差0.043/笔袋0.063)与杂图上限(0.037)之间
 
 # ============================================================================
 # 一、中文词典与 Prompt 构造
@@ -356,11 +356,15 @@ class EnhancedMatcher:
             if bg_mat.dim() == 1:
                 bg_mat = bg_mat.unsqueeze(1)
             bg_scores = bg_mat.max(dim=0).values.tolist()
+            # 逐裁片自比：每张裁片拿自己的查询分减自己的背景锚分。
+            # 旧实现拿"最佳裁片的查询分"比"全场最差裁片的背景分"，
+            # 同图里一把椅子就能稀释掉真目标的分差（笔袋误杀根因）。
             if boost is not None:
-                bb = max(boost)
-                found = bool(bb >= self.threshold and (bb - max(bg_scores)) >= MARGIN)
+                found = bool(any(bb_ >= self.threshold and (bb_ - bg_) >= MARGIN
+                                 for bb_, bg_ in zip(boost, bg_scores)))
             else:
-                found = bool(best >= self.threshold and (best - max(bg_scores)) >= MARGIN)
+                found = bool(any(sc_ >= self.threshold and (sc_ - bg_) >= MARGIN
+                                 for sc_, bg_ in zip(scores, bg_scores)))
         return {"status": "success", "is_found": found,
                 "best_score": round(best, 4), "top_k_results": top_results,
                 "prompts": prompts,
