@@ -29,10 +29,12 @@ SmartFind/
 ├── models/                   只放模型权重
 │   └── yolov8n.pt            YOLOv8 预训练权重（需自行下载，已 gitignore）
 │
-├── scripts/                  离线脚本
-│   ├── batch_test.py         批量跑图库、切片按分数存盘
-│   ├── train_yolo.py         YOLO 微调
-│   └── split_dataset.py      数据集划分
+├── scripts/                  离线脚本（不参与系统运行时）
+│   ├── eval.py               检索效果评测：Top-1/Top-5/MRR/AUC，四种文本策略对比
+│   ├── check_library.py      图库体检：类别覆盖、正负样本数、重复与损坏检查
+│   ├── batch_test.py         命令行批量推理，切片按分数存盘
+│   ├── train_yolo.py         YOLO 微调（可选，本项目未启用）
+│   └── split_dataset.py      数据集划分（可选，本项目未启用）
 │
 ├── tests/
 │   └── test_clip.py          CLIP 模块独立自检

@@ -163,38 +163,34 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     detector, matcher = get_engine()
     matcher.threshold = threshold
 
-    # GroundingDINO 视觉预过滤（准确性钩子）：对 CLIP 语义混淆最严重、
-    # 且 GD 检测已验证可靠的类别，先用开放词汇检测判断每张图里是否真有
-    # 该物体；没检出的（空桌椅图）不进入检索池。其它类别保持原链路。
-    GD_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
-    gd_allowed = None
+    # 水杯离线预过滤：仅对水杯类查询生效，只让「离线预判表」中确认为有目标的图
+    # 进入检索池，避免空桌椅图被 CLIP 因形状巧合误判。
+    # 预判表 data/cup_prefilter.json 是 GroundingDINO 在另一台机器上对固定图库
+    # 跑出的结果快照（见 core/detector.py 的 cup_prefilter_lookup），本机不加载该模型。
+    # 其它类别的查询完全不走这条分支，保持原检索链路。
+    CUP_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
+    allowed = None
     try:
-        from core.locator import gd_detect
-        from YOLO import get_gd, gd_cache_lookup
-        if query in GD_FILTER_QUERIES:
-            gd_allowed = set()
-            gd_ok = get_gd() is not None   # 未装 transformers/权重的机器为 False
+        if query in CUP_FILTER_QUERIES:
+            from core.detector import cup_prefilter_lookup
+            allowed = set()
             for cand in candidates:
                 path = str(cand.path) if cand.path else cand.key
-                cached = gd_cache_lookup(query, path)
-                if cached is None:
-                    # 缓存未命中（如新上传的图）：
-                    # 本机有 GD → 现场推理判定；没有 → 不预过滤（留在池里）
-                    if gd_ok and gd_detect(query, path, cand.image) is not None:
-                        gd_allowed.add(cand.key)
-                elif cached:
-                    gd_allowed.add(cand.key)
-                # cached 为 False：缓存已判定无目标 → 不进检索池
+                # True  = 表中记录该图有目标 -> 保留
+                # False = 表中记录该图无目标 -> 剔除
+                # None  = 表中未收录该图（新上传的图）-> 剔除（与旧版行为一致）
+                if cup_prefilter_lookup(query, path):
+                    allowed.add(cand.key)
     except Exception:
-        gd_allowed = None
+        allowed = None
 
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
 
     for cand in candidates:
-        # GD 判定为"无目标物体"的图，不进入检索结果
-        if gd_allowed is not None and cand.key not in gd_allowed:
+        # 预过滤判定为"无目标物体"的图，不进入检索结果
+        if allowed is not None and cand.key not in allowed:
             continue
         try:
             crops = crops_for(detector, cand) if use_yolo else []
@@ -234,7 +230,7 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             continue
         grouped.setdefault(key, []).append((crop, float(score)))
 
-    from CLIP import SUPPORTED_CLASSES
+    from core.text_norm import SUPPORTED_CLASSES
     items = []
     for key, hits in grouped.items():
         hits.sort(key=lambda x: x[1], reverse=True)
@@ -259,8 +255,8 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
 
     items.sort(key=lambda r: r["score"], reverse=True)
     # 命中过滤（准确性钩子 C）：命中或贴阈值(≥thr-0.005)的保留，
-    # 其余低分杂图不再展示；水杯类已做 GD 预过滤，全部保留不砍
-    if query not in GD_FILTER_QUERIES:
+    # 其余低分杂图不再展示；水杯类已做离线预过滤，全部保留不砍
+    if query not in CUP_FILTER_QUERIES:
         kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
         if kept and len(kept) < len(items):
             items = kept
