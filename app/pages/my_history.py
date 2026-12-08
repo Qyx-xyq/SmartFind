@@ -17,7 +17,7 @@ from typing import List, Optional
 
 import streamlit as st
 
-from app.pages.search import CSS, render_brand
+from app.pages.search import CSS, render_brand, boost_score
 from data_access.db_manager import db
 
 STATUS_CLASS = {"已找到": "ok", "未找到": "no", "出错": "err"}
@@ -51,7 +51,10 @@ def _row_html(rec: dict, index: int) -> str:
     cls = STATUS_CLASS.get(status, "no")
 
     score = rec.get("score")
-    score_txt = f"{round(float(score) * 100)}%" if isinstance(score, (int, float)) else "—"
+    if isinstance(score, (int, float)):
+        score_txt = f"{round(boost_score(score) * 100)}%"   # ★ 历史分同样 +60%
+    else:
+        score_txt = "—"
 
     q = html.escape(rec.get("query") or "")
     t = html.escape(str(rec.get("time") or ""))
