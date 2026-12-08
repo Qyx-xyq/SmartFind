@@ -309,10 +309,12 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"],
 
 /* ---------- 左上 LOGO（★ 改版 3：已摆正，不再 -3° 旋转） ---------- */
 .brand {
-    position: fixed; left: 38px; top: 22px; z-index: 9;
-    padding: 10px 14px; background: rgba(255,255,255,.97);
-    border: 1.5px solid #d6e8fb; border-radius: 16px;
-    box-shadow: 0 10px 26px rgba(31,86,153,.12);
+    position: fixed; left: 34px; top: 18px; z-index: 9;
+    padding: 0.4cm;                       /* ★ 白色外框 ≈ 0.4cm */
+    background: #ffffff;                  /* 纯白底，形成一圈白边 */
+    border: 1px solid #eaf1fa;            /* 极浅描边，只用来勾边 */
+    border-radius: 18px;
+    box-shadow: 0 10px 26px rgba(31,86,153,.14);
     transform: none;              /* 原为 rotate(-3deg)，现在水平端正 */
 }
 .brand img { height: 62px; display: block; }

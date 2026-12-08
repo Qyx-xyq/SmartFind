@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 import base64
 import io
 
@@ -9,8 +10,7 @@ from data_access.db_manager import db
 
 
 def _logo_data_uri(path_str: str, max_w: int = 620):
-    """读取 LOGO，裁掉四周白边后转成 data URI，供 <img> 内嵌显示。
-    裁剪逻辑与 search.py 的 _logo_b64 一致，保证 LOGO 主体不被白边缩小。"""
+    """读取 LOGO，裁掉四周白边后转成 data URI，供 <img> 内嵌显示。"""
     try:
         im = Image.open(path_str).convert("RGB")
         bg = Image.new("RGB", im.size, (255, 255, 255))
@@ -29,7 +29,7 @@ def _logo_data_uri(path_str: str, max_w: int = 620):
 
 def show_auth_page():
     # ==========================================
-    # 1. 注入自定义 CSS
+    # 1. 自定义 CSS
     # ==========================================
     st.markdown("""
         <style>
@@ -42,14 +42,28 @@ def show_auth_page():
         header {visibility: hidden;}
         footer {visibility: hidden;}
 
-        /* ★ LOGO 区块：取代原来的「白框 + 🔍文字标题」 */
-        .login-logo {
+        /* ★ 主容器适度加宽，减少左右大留白，让输入栏更长 */
+        [data-testid="stMainBlockContainer"], .block-container {
+            max-width: 780px !important;
+            padding-left: 1.2rem !important;
+            padding-right: 1.2rem !important;
+        }
+
+        /* ★ LOGO 外层白色圆角外框（效果参考 P2） */
+        .login-logo-wrap {
             display: flex; justify-content: center; align-items: center;
-            margin: 26px auto 2px; text-align: center;
+            margin: 22px auto 6px;
+        }
+        .login-logo {
+            display: inline-flex; align-items: center; justify-content: center;
+            background: #ffffff;
+            padding: 16px 24px;
+            border-radius: 22px;
+            border: 1px solid #e8eef7;
+            box-shadow: 0 16px 36px rgba(31, 86, 153, 0.14), 0 2px 6px rgba(31, 86, 153, 0.06);
         }
         .login-logo img {
-            width: 300px; max-width: 100%; display: block;
-            filter: drop-shadow(0 12px 26px rgba(31, 86, 153, 0.16));
+            width: 300px; max-width: 100%; display: block; border-radius: 10px;
         }
         .login-logo .txt {
             font-size: 28px; font-weight: 800; color: #1d4ed8; letter-spacing: 1px;
@@ -57,7 +71,7 @@ def show_auth_page():
 
         .login-subtitle {
             font-size: 14px; color: #64748b;
-            margin: 8px 0 28px; text-align: center;
+            margin: 16px 0 26px; text-align: center;
         }
 
         /* 美化输入框 */
@@ -101,21 +115,24 @@ def show_auth_page():
 
     # ==========================================
     # 2. 页面结构：LOGO + 选项卡
+    #    ★ 中间列由 [1, 2.5, 1] 加宽为 [1, 5, 1]，输入栏更长
     # ==========================================
-    col1, col2, col3 = st.columns([1, 2.5, 1])
+    col1, col2, col3 = st.columns([1, 5, 1])
 
     with col2:
-        # ★ 用 P2 整张 LOGO 取代原来的「白框」+「🔍 慧眼寻物 SmartFind」文字与图形
         logo_uri = _logo_data_uri(str(LOGO_PATH))
         if logo_uri:
             st.markdown(
-                f'<div class="login-logo"><img src="{logo_uri}" alt="慧眼寻物 SmartFind"></div>',
+                f'<div class="login-logo-wrap"><div class="login-logo">'
+                f'<img src="{logo_uri}" alt="慧眼寻物 SmartFind"></div></div>',
                 unsafe_allow_html=True,
             )
         else:
-            # 兜底：LOGO 文件缺失时退回纯文字
-            st.markdown('<div class="login-logo"><span class="txt">慧眼寻物 SmartFind</span></div>',
-                        unsafe_allow_html=True)
+            st.markdown(
+                '<div class="login-logo-wrap"><div class="login-logo">'
+                '<span class="txt">慧眼寻物 SmartFind</span></div></div>',
+                unsafe_allow_html=True,
+            )
 
         st.markdown('<div class="login-subtitle">基于 YOLO 与 CLIP 的智能失物招领系统</div>',
                     unsafe_allow_html=True)
