@@ -1,6 +1,6 @@
 # data_access/db_manager.py
 """
-数据访问层（★ 本次改版：新增 search_history 表及相关方法）
+数据访问层
 
 新增内容仅为「追加」，原有 users / lost_items 两张表与全部方法保持原样，
 因此 admin.py / register_item.py / auth.py 完全不用改。
@@ -176,27 +176,9 @@ class DBManager:
         )
         return self.cursor.fetchall()
 
-    def update_item_status(self, item_id, new_status):
-        """更新物品状态（如：未找回 -> 已找回）"""
-        try:
-            self.cursor.execute("UPDATE lost_items SET status = ? WHERE item_id = ?", (new_status, item_id))
-            self.conn.commit()
-            return True, "状态更新成功"
-        except Exception as e:
-            return False, f"更新失败: {str(e)}"
 
-    # ★ 新增：管理员专属查询功能
-    def get_all_items(self):
-        """获取全系统所有人的登记记录，并关联用户名（供管理员使用）"""
-        self.cursor.execute('''
-            SELECT l.item_id, u.username, l.item_name, l.description, l.contact_info, l.image_path, l.status, l.register_time 
-            FROM lost_items l
-            JOIN users u ON l.user_id = u.user_id
-            ORDER BY l.register_time DESC
-        ''')
-        return self.cursor.fetchall()
 
-    # ================== ★ 新增：搜索历史业务 ==================
+    # ================== 搜索历史业务 ==================
     def add_search_record(self, user_id, query, result_status="", best_score=None, keep=50):
         """
         写入一条搜索记录。
