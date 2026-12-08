@@ -163,34 +163,34 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     detector, matcher = get_engine()
     matcher.threshold = threshold
 
-    # 水杯离线预过滤：仅对水杯类查询生效，只让「离线预判表」中确认为有目标的图
-    # 进入检索池，避免空桌椅图被 CLIP 因形状巧合误判。
-    # 预判表 data/cup_prefilter.json 是 GroundingDINO 在另一台机器上对固定图库
-    # 跑出的结果快照（见 core/detector.py 的 cup_prefilter_lookup），本机不加载该模型。
+    # 水杯离线预过滤（黑名单语义）：只剔除「预判表明确记录为无目标」的图。
+    # 表未收录的图（新加入图库、尚未经过离线判定）一律保留——否则新图将永远
+    # 搜不到水杯类查询，而预判表只会随图库增长而越来越滞后。
+    # 表 data/cup_prefilter.json 是 GroundingDINO 在另一台机器上对固定图库跑出的
+    # 结果快照（见 core/detector.py 的 cup_prefilter_lookup），本机不加载该模型。
     # 其它类别的查询完全不走这条分支，保持原检索链路。
     CUP_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
-    allowed = None
+    blocked = None
     try:
         if query in CUP_FILTER_QUERIES:
             from core.detector import cup_prefilter_lookup
-            allowed = set()
+            blocked = set()
             for cand in candidates:
                 path = str(cand.path) if cand.path else cand.key
-                # True  = 表中记录该图有目标 -> 保留
-                # False = 表中记录该图无目标 -> 剔除
-                # None  = 表中未收录该图（新上传的图）-> 剔除（与旧版行为一致）
-                if cup_prefilter_lookup(query, path):
-                    allowed.add(cand.key)
+                # 只有明确「无目标」(False) 才拦截；
+                # True（有目标）与 None（未收录，无法判定）都保留。
+                if cup_prefilter_lookup(query, path) is False:
+                    blocked.add(cand.key)
     except Exception:
-        allowed = None
+        blocked = None
 
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
 
     for cand in candidates:
-        # 预过滤判定为"无目标物体"的图，不进入检索结果
-        if allowed is not None and cand.key not in allowed:
+        # 预过滤明确判定为"无目标物体"的图，不进入检索结果
+        if blocked is not None and cand.key in blocked:
             continue
         try:
             crops = crops_for(detector, cand) if use_yolo else []
