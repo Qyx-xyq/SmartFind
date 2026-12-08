@@ -9,4 +9,3 @@ from CLIP import (  # noqa: F401
     BACKGROUND_ANCHORS, translate_zh2en, normalize_query,
     expanded_prompts, format_prompt,
 )
-~
