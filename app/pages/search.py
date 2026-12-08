@@ -148,14 +148,21 @@ def get_engine():
 
 _CROP_CACHE: dict = {}
 
-def crops_for(detector, cand: Candidate) -> List[Image.Image]:
+# 全景图判定阈值：有效裁片数达到该值，说明画面是一个多物体的场景全景
+# （教室/走廊整体取景），而非单个物品的特写。此类图不参与"整图兜底"，
+# 否则整张桌椅照片会被当作候选参与打分。
+PANORAMA_CROP_MIN = 12
+
+def crops_for(detector, cand: Candidate):
+    """返回 (裁片列表, stats)。stats 见 core/detector.py 的 detect_and_crop。"""
     ck = (cand.key, cand.meta.get("mtime"), cand.meta.get("size"))
     if ck in _CROP_CACHE:
         return _CROP_CACHE[ck]
     target = str(cand.path) if cand.path else cand.image
-    crops = detector.detect_and_crop(target) or []
-    _CROP_CACHE[ck] = crops
-    return crops
+    crops, stats = detector.detect_and_crop(target, with_stats=True)
+    result = (crops or [], stats)
+    _CROP_CACHE[ck] = result
+    return result
 
 
 def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True,
@@ -193,17 +200,26 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         if blocked is not None and cand.key in blocked:
             continue
         try:
-            crops = crops_for(detector, cand) if use_yolo else []
+            crops, stats = crops_for(detector, cand) if use_yolo else ([], None)
         except Exception:
-            crops = []
+            crops, stats = [], None
         detected = bool(crops)
+
         if not crops:
+            # 规则 A：YOLO 检出过框，但检出的**全部是家具类**（椅子/桌子/沙发…），
+            # 说明这张图里没有任何失物候选，此时整图兜底只会把纯桌椅照片送进打分池。
+            # 例外：若检出数为 0（什么都没看到，典型是物体特写），仍需整图兜底。
+            if stats and stats["n_boxes"] > 0 and stats["n_boxes"] == stats["n_scene"]:
+                continue
             crops = [cand.image]
         else:
             # 整图兜底：特写/旋转/俯拍等场景 YOLO 裁片可能全部失真（裁出
             # 椅腿、地砖等碎片），把整图也加入打分池，与裁片一起取最高分，
-            # 避免好分数被坏裁片埋没
-            crops = crops + [cand.image]
+            # 避免好分数被坏裁片埋没。
+            # 规则 B：但裁片数达到全景阈值时说明是场景整体取景，整图里全是
+            # 桌椅书本等背景，不应再作为候选参与打分。
+            if not (stats and stats["n_kept"] >= PANORAMA_CROP_MIN):
+                crops = crops + [cand.image]
         info[cand.key] = {"cand": cand, "n_crops": len(crops),
                           "detected": detected, "crops": crops}
         for crop in crops:

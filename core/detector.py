@@ -65,17 +65,23 @@ class YOLODetector:
         self.imgsz = imgsz
         self.classes = classes
 
-    def detect_and_crop(self, image_path, exclude_scene=True) -> list:
+    def detect_and_crop(self, image_path, exclude_scene=True, with_stats=False):
         """全类检测 + 裁剪（检索排序链路用，保证召回）。
 
         :param exclude_scene: 默认 True，排除椅子/桌子等场景家具类；
                               这些类在教室监控图里无处不在，形状巧合会造成误报。
-        :return: [PIL.Image, ...] 按置信度降序的裁片列表
+        :param with_stats: True 时同时返回统计信息，供上层判断"这张图是不是纯场景图"。
+                           默认 False，保持原有调用方式不受影响。
+        :return: with_stats=False -> [PIL.Image, ...] 按置信度降序的裁片列表
+                 with_stats=True  -> (裁片列表, stats)
+                 stats 键：n_boxes 检出框总数 / n_scene 家具类框数 /
+                          n_small 过小框数 / n_kept 保留裁片数
         """
         results = self.model(image_path, conf=self.conf_threshold,
                              imgsz=self.imgsz, classes=self.classes, verbose=False)
 
         crops_pil = []
+        n_boxes = n_scene = n_small = 0
         for result in results:
             boxes_all = result.boxes.xyxy.cpu().numpy()
             cls_all = result.boxes.cls.cpu().numpy()
@@ -84,15 +90,23 @@ class YOLODetector:
 
             img = Image.open(image_path).convert("RGB")
             for i in order:
+                n_boxes += 1
                 if exclude_scene and int(cls_all[i]) in SCENE_CLASSES:
+                    n_scene += 1
                     continue  # 跳过椅子/桌子/沙发等家具，从源头消除误报
                 x1, y1, x2, y2 = map(int, boxes_all[i])
                 if (x2 - x1) < self.min_size or (y2 - y1) < self.min_size:
+                    n_small += 1
                     continue
                 crops_pil.append(img.crop((x1, y1, x2, y2)))
 
+        stats = {"n_boxes": n_boxes, "n_scene": n_scene,
+                 "n_small": n_small, "n_kept": len(crops_pil)}
         print(f"[YOLO] {os.path.basename(str(image_path))} 提取 {len(crops_pil)} 个候选子图"
-              f"（{'已排除家具类' if exclude_scene else '含家具类'}）")
+              f"（{'已排除家具类' if exclude_scene else '含家具类'}；"
+              f"检出 {n_boxes}，家具 {n_scene}，过小 {n_small}）")
+        if with_stats:
+            return crops_pil, stats
         return crops_pil
 
     def detect_items(self, image_path, strict=False, min_conf=None) -> list:
