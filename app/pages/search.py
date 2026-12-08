@@ -176,27 +176,6 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     detector, matcher = get_engine()
     matcher.threshold = threshold
 
-    # 水杯离线预过滤（黑名单语义）：只剔除「预判表明确记录为无目标」的图。
-    # 表未收录的图（新加入图库、尚未经过离线判定）一律保留——否则新图将永远
-    # 搜不到水杯类查询，而预判表只会随图库增长而越来越滞后。
-    # 表 data/cup_prefilter.json 是 GroundingDINO 在另一台机器上对固定图库跑出的
-    # 结果快照（见 core/detector.py 的 cup_prefilter_lookup），本机不加载该模型。
-    # 其它类别的查询完全不走这条分支，保持原检索链路。
-    CUP_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
-    blocked = None
-    try:
-        if query in CUP_FILTER_QUERIES:
-            from core.detector import cup_prefilter_lookup
-            blocked = set()
-            for cand in candidates:
-                path = str(cand.path) if cand.path else cand.key
-                # 只有明确「无目标」(False) 才拦截；
-                # True（有目标）与 None（未收录，无法判定）都保留。
-                if cup_prefilter_lookup(query, path) is False:
-                    blocked.add(cand.key)
-    except Exception:
-        blocked = None
-
     # 按查询收窄检测范围：映射到 COCO 类别的查询只检测相关类，
     # 使桌面/椅背被误检成 book/laptop 一类的框在推理阶段就不产生；
     # 无映射的查询返回 None，走原「全类 + 家具黑名单」链路。
@@ -209,9 +188,6 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     full_ids = set()          # 以整张原图参与打分的候选，命中门槛需额外加严
 
     for cand in candidates:
-        # 预过滤明确判定为"无目标物体"的图，不进入检索结果
-        if blocked is not None and cand.key in blocked:
-            continue
         try:
             crops, stats = crops_for(detector, cand, q_classes) if use_yolo else ([], None)
         except Exception:
@@ -290,11 +266,10 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
 
     items.sort(key=lambda r: r["score"], reverse=True)
     # 命中过滤（准确性钩子 C）：命中或贴阈值(≥thr-0.005)的保留，
-    # 其余低分杂图不再展示；水杯类已做离线预过滤，全部保留不砍
-    if query not in CUP_FILTER_QUERIES:
-        kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
-        if kept and len(kept) < len(items):
-            items = kept
+    # 其余低分杂图不再展示。所有查询统一执行，不再有类别特例。
+    kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
+    if kept and len(kept) < len(items):
+        items = kept
     best = items[0]["score"] if items else 0.0
     n_hit = sum(1 for r in items if r["hit"])
     return {

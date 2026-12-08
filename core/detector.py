@@ -5,11 +5,7 @@
 
 检索排序链路：detect_and_crop —— 全类检测、排除家具类、按置信度降序裁剪。
 结果展示链路：detect_items  —— 只返回失物白名单内的裁片与类别名。
-
-水杯预过滤：cup_prefilter_lookup 读取离线预判表 data/cup_prefilter.json。
-注意：该表是 GroundingDINO 在另一台机器上对固定图库跑出的**离线结果快照**，
-      不是本项目的检测模型。本机不再加载 GroundingDINO。
-      未收录的图（新上传的图）返回 None，语义为「未判定」。
+检索收窄：classes_for_query —— 按查询词把检测范围收窄到相关 COCO 类别。
 """
 import os
 import sys
@@ -18,8 +14,6 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-
-import json
 
 from PIL import Image
 from ultralytics import YOLO
@@ -178,53 +172,3 @@ class YOLODetector:
                               self.model.names[int(cls_all[i])]))
         return items
 
-# ============================================================================
-# 二、水杯离线预判表（原 GroundingDINO 缓存，模型已移除）
-# ============================================================================
-# 表格式：{"水杯|<图片文件名>": [[box, score, label], ...] 或 null}
-# null / 缺键 = 该图判定为「无水杯」或「未判定」，见 cup_prefilter_lookup。
-_CUP_PREFILTER_FILE = _ROOT / "data" / "cup_prefilter.json"
-_PREFILTER = None
-CUP_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
-
-
-def _load_prefilter():
-    global _PREFILTER
-    if _PREFILTER is None:
-        try:
-            _PREFILTER = json.loads(_CUP_PREFILTER_FILE.read_text(encoding="utf-8")) \
-                if _CUP_PREFILTER_FILE.exists() else {}
-        except Exception:
-            _PREFILTER = {}
-    return _PREFILTER
-
-
-def _decode_prefilter(v):
-    """兼容单框 [box,score,label] 与多框 [[box,score,label],...] 两种历史格式。"""
-    if not v:
-        return None
-    try:
-        if isinstance(v[0], (list, tuple)) and len(v[0]) == 4 and \
-                all(isinstance(x, (int, float)) for x in v[0]):
-            return [(tuple(v[0]), v[1], v[2])]
-        out = [(tuple(it[0]), it[1], it[2]) for it in v
-               if isinstance(it, (list, tuple)) and len(it) == 3]
-        return out or None
-    except Exception:
-        return None
-
-
-def cup_prefilter_lookup(query: str, image_path) -> bool | None:
-    """查水杯离线预判表。三个水杯同义词共用一份结果。
-
-    :return True  = 表中有框，判定「有目标」
-            False = 表中有记录但为 null，判定「无目标」
-            None  = 表未收录该图（新图），未判定
-    """
-    if query not in CUP_FILTER_QUERIES:
-        return None
-    disk = _load_prefilter()
-    dk = f"水杯|{os.path.basename(str(image_path))}"
-    if dk not in disk:
-        return None
-    return bool(_decode_prefilter(disk[dk]))
