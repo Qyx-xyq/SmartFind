@@ -153,6 +153,7 @@ _CROP_CACHE: dict = {}
 # 否则整张桌椅照片会被当作候选参与打分。
 PANORAMA_CROP_MIN = 12
 
+
 def crops_for(detector, cand: Candidate, classes=None):
     """返回 (裁片列表, stats)。classes 为按查询收窄后的 COCO 类别，None = 全类。
 
@@ -205,6 +206,7 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
+    full_ids = set()          # 以整张原图参与打分的候选，命中门槛需额外加严
 
     for cand in candidates:
         # 预过滤明确判定为"无目标物体"的图，不进入检索结果
@@ -236,6 +238,8 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         for crop in crops:
             pool.append(crop)
             owner.append(cand.key)
+            if crop is cand.image:
+                full_ids.add(id(crop))
 
     if not pool:
         return {"q": query, "items": [], "best": 0.0, "n_hit": 0,
@@ -263,6 +267,9 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         hits.sort(key=lambda x: x[1], reverse=True)
         best_crop, best_score = hits[0]
         cand = info[key]["cand"]
+        # 注：曾尝试对整图候选加严（+0.02），实测会把真答案一并卡掉
+        # （收窄后多数图只剩整图候选，得分集中在 0.29~0.31），故未启用。
+        eff_threshold = threshold
         # 逐图命中判定：is_found 原是全库级标志（任何图过线即 True），
         # 会连带让"分数够但背景锚分差不够"的杂图混成命中。
         # 开放词汇查询改为每张过线图用自己的裁片单独判 is_found。
@@ -274,9 +281,10 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             per_found = query_found
         items.append({
             "key": key, "label": cand.label, "source": cand.source,
-            "score": best_score, "hit": best_score >= threshold and per_found,
+            "score": best_score, "hit": best_score >= eff_threshold and per_found,
             "thumb": best_crop, "full": cand.image,
             "n_crops": info[key]["n_crops"], "detected": info[key]["detected"],
+            "is_full": id(best_crop) in full_ids,
             "debug": hits[:4],
         })
 
