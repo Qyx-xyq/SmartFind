@@ -29,10 +29,13 @@ test_crop_result*.jpg
 *.pth
 
 # 5. 运行时产物与本地工作区（重构后新增）
-.workbuddy/          # AI 协作文档与审查报告，不随代码走
-archive/             # 归档的冗余文件（重复图片、legacy 代码），仅本地保留
-data/crops/          # YOLO 切片输出
-data/cache/          # 特征缓存
-data/uploads/        # 用户登记上传的物品照片
+.workbuddy/                  # AI 协作文档与审查报告，不随代码走
+archive/duplicate_images/    # 归档的重复图片（体积大，仅本地保留）
+archive/_pycache/            # 归档的旧 __pycache__
+archive/*.json
+# 注：archive/*.py（legacy 代码）仍纳入版本库，便于日后查阅与恢复
+data/crops/                  # YOLO 切片输出
+data/cache/                  # 特征缓存
+data/uploads/                # 用户登记上传的物品照片
 data/outputs/
 .streamlit/secrets.toml

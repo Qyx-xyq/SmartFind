@@ -148,14 +148,27 @@ def get_engine():
 
 _CROP_CACHE: dict = {}
 
-def crops_for(detector, cand: Candidate) -> List[Image.Image]:
-    ck = (cand.key, cand.meta.get("mtime"), cand.meta.get("size"))
+# 全景图判定阈值：有效裁片数达到该值，说明画面是一个多物体的场景全景
+# （教室/走廊整体取景），而非单个物品的特写。此类图不参与"整图兜底"，
+# 否则整张桌椅照片会被当作候选参与打分。
+PANORAMA_CROP_MIN = 12
+
+
+def crops_for(detector, cand: Candidate, classes=None):
+    """返回 (裁片列表, stats)。classes 为按查询收窄后的 COCO 类别，None = 全类。
+
+    缓存键必须带上 classes：同一张图在不同查询下检出的裁片不同，
+    只按 (路径, mtime, size) 缓存会串用。
+    """
+    ck = (cand.key, cand.meta.get("mtime"), cand.meta.get("size"),
+          tuple(classes) if classes else None)
     if ck in _CROP_CACHE:
         return _CROP_CACHE[ck]
     target = str(cand.path) if cand.path else cand.image
-    crops = detector.detect_and_crop(target) or []
-    _CROP_CACHE[ck] = crops
-    return crops
+    crops, stats = detector.detect_and_crop(target, with_stats=True, classes=classes)
+    result = (crops or [], stats)
+    _CROP_CACHE[ck] = result
+    return result
 
 
 def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True,
@@ -163,56 +176,46 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     detector, matcher = get_engine()
     matcher.threshold = threshold
 
-    # GroundingDINO 视觉预过滤（准确性钩子）：对 CLIP 语义混淆最严重、
-    # 且 GD 检测已验证可靠的类别，先用开放词汇检测判断每张图里是否真有
-    # 该物体；没检出的（空桌椅图）不进入检索池。其它类别保持原链路。
-    GD_FILTER_QUERIES = {"水杯", "杯子", "保温杯"}
-    gd_allowed = None
-    try:
-        from core.locator import gd_detect
-        from YOLO import get_gd, gd_cache_lookup
-        if query in GD_FILTER_QUERIES:
-            gd_allowed = set()
-            gd_ok = get_gd() is not None   # 未装 transformers/权重的机器为 False
-            for cand in candidates:
-                path = str(cand.path) if cand.path else cand.key
-                cached = gd_cache_lookup(query, path)
-                if cached is None:
-                    # 缓存未命中（如新上传的图）：
-                    # 本机有 GD → 现场推理判定；没有 → 不预过滤（留在池里）
-                    if gd_ok and gd_detect(query, path, cand.image) is not None:
-                        gd_allowed.add(cand.key)
-                elif cached:
-                    gd_allowed.add(cand.key)
-                # cached 为 False：缓存已判定无目标 → 不进检索池
-    except Exception:
-        gd_allowed = None
+    # 按查询收窄检测范围：映射到 COCO 类别的查询只检测相关类，
+    # 使桌面/椅背被误检成 book/laptop 一类的框在推理阶段就不产生；
+    # 无映射的查询返回 None，走原「全类 + 家具黑名单」链路。
+    from core.detector import classes_for_query
+    q_classes = classes_for_query(query) if use_yolo else None
 
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
+    full_ids = set()          # 以整张原图参与打分的候选，命中门槛需额外加严
 
     for cand in candidates:
-        # GD 判定为"无目标物体"的图，不进入检索结果
-        if gd_allowed is not None and cand.key not in gd_allowed:
-            continue
         try:
-            crops = crops_for(detector, cand) if use_yolo else []
+            crops, stats = crops_for(detector, cand, q_classes) if use_yolo else ([], None)
         except Exception:
-            crops = []
+            crops, stats = [], None
         detected = bool(crops)
+
         if not crops:
+            # 规则 A：YOLO 检出过框，但检出的**全部是家具类**（椅子/桌子/沙发…），
+            # 说明这张图里没有任何失物候选，此时整图兜底只会把纯桌椅照片送进打分池。
+            # 例外：若检出数为 0（什么都没看到，典型是物体特写），仍需整图兜底。
+            if stats and stats["n_boxes"] > 0 and stats["n_boxes"] == stats["n_scene"]:
+                continue
             crops = [cand.image]
         else:
             # 整图兜底：特写/旋转/俯拍等场景 YOLO 裁片可能全部失真（裁出
             # 椅腿、地砖等碎片），把整图也加入打分池，与裁片一起取最高分，
-            # 避免好分数被坏裁片埋没
-            crops = crops + [cand.image]
+            # 避免好分数被坏裁片埋没。
+            # 规则 B：但裁片数达到全景阈值时说明是场景整体取景，整图里全是
+            # 桌椅书本等背景，不应再作为候选参与打分。
+            if not (stats and stats["n_kept"] >= PANORAMA_CROP_MIN):
+                crops = crops + [cand.image]
         info[cand.key] = {"cand": cand, "n_crops": len(crops),
                           "detected": detected, "crops": crops}
         for crop in crops:
             pool.append(crop)
             owner.append(cand.key)
+            if crop is cand.image:
+                full_ids.add(id(crop))
 
     if not pool:
         return {"q": query, "items": [], "best": 0.0, "n_hit": 0,
@@ -234,12 +237,15 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             continue
         grouped.setdefault(key, []).append((crop, float(score)))
 
-    from CLIP import SUPPORTED_CLASSES
+    from core.text_norm import SUPPORTED_CLASSES
     items = []
     for key, hits in grouped.items():
         hits.sort(key=lambda x: x[1], reverse=True)
         best_crop, best_score = hits[0]
         cand = info[key]["cand"]
+        # 注：曾尝试对整图候选加严（+0.02），实测会把真答案一并卡掉
+        # （收窄后多数图只剩整图候选，得分集中在 0.29~0.31），故未启用。
+        eff_threshold = threshold
         # 逐图命中判定：is_found 原是全库级标志（任何图过线即 True），
         # 会连带让"分数够但背景锚分差不够"的杂图混成命中。
         # 开放词汇查询改为每张过线图用自己的裁片单独判 is_found。
@@ -251,19 +257,19 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
             per_found = query_found
         items.append({
             "key": key, "label": cand.label, "source": cand.source,
-            "score": best_score, "hit": best_score >= threshold and per_found,
+            "score": best_score, "hit": best_score >= eff_threshold and per_found,
             "thumb": best_crop, "full": cand.image,
             "n_crops": info[key]["n_crops"], "detected": info[key]["detected"],
+            "is_full": id(best_crop) in full_ids,
             "debug": hits[:4],
         })
 
     items.sort(key=lambda r: r["score"], reverse=True)
     # 命中过滤（准确性钩子 C）：命中或贴阈值(≥thr-0.005)的保留，
-    # 其余低分杂图不再展示；水杯类已做 GD 预过滤，全部保留不砍
-    if query not in GD_FILTER_QUERIES:
-        kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
-        if kept and len(kept) < len(items):
-            items = kept
+    # 其余低分杂图不再展示。所有查询统一执行，不再有类别特例。
+    kept = [r for r in items if r["hit"] or r["score"] >= threshold - 0.005]
+    if kept and len(kept) < len(items):
+        items = kept
     best = items[0]["score"] if items else 0.0
     n_hit = sum(1 for r in items if r["hit"])
     return {
