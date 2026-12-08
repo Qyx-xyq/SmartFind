@@ -46,6 +46,40 @@ SCENE_CLASSES = {13, 56, 57, 58, 59, 60, 61, 62}  # bench/chair/couch/potted/bed
 # 候选框参数（第2步消融验证：imgsz 1280 + conf 0.15）
 YOLO_KWARGS = dict(imgsz=1280, conf=0.15)
 
+# ============================================================================
+# 查询词 → COCO 类别 id：检索链路按查询收窄检测范围
+# ============================================================================
+# 目的：教室里 YOLO 会把桌面/椅背误检成 book(73)/laptop(63)/mouse(64)/keyboard(66)，
+#       这些不是家具类，SCENE_CLASSES 按类别拦不住，裁片就成了"桌椅特写"。
+#       按查询只检测相关类别，这些无关误检框在推理阶段就不会产生。
+# 原则：只收录语义明确、无歧义的词；未收录的查询返回 None，
+#       退回原「全类检测 + 家具黑名单」链路，保证召回不倒退。
+QUERY_CLASSES = {
+    # ---- 背包族 ----
+    "背包": [24], "书包": [24], "双肩包": [24],
+    "黑背包": [24], "红背包": [24], "黑书包": [24], "红书包": [24],
+    # ---- 杯瓶族 ----
+    "水杯": [39, 40, 41], "杯子": [41], "保温杯": [39, 41],
+    "水瓶": [39], "水壶": [39], "矿泉水": [39], "瓶子": [39],
+    # ---- 手机 ----
+    "手机": [67], "电话": [67],
+}
+
+
+def classes_for_query(query):
+    """把中文查询映射到 COCO 类别 id 列表；无映射返回 None（表示走全类）。
+
+    采用最长子串匹配，使"红色双肩包"这类带修饰的查询也能命中"双肩包"。
+    """
+    q = str(query or "").strip()
+    if not q:
+        return None
+    best = None
+    for key in QUERY_CLASSES:
+        if key in q and (best is None or len(key) > len(best)):
+            best = key
+    return QUERY_CLASSES[best] if best else None
+
 
 class YOLODetector:
     def __init__(self, model_path=None, conf_threshold=0.15,
@@ -65,20 +99,24 @@ class YOLODetector:
         self.imgsz = imgsz
         self.classes = classes
 
-    def detect_and_crop(self, image_path, exclude_scene=True, with_stats=False):
+    def detect_and_crop(self, image_path, exclude_scene=True, with_stats=False, classes=None):
         """全类检测 + 裁剪（检索排序链路用，保证召回）。
 
         :param exclude_scene: 默认 True，排除椅子/桌子等场景家具类；
                               这些类在教室监控图里无处不在，形状巧合会造成误报。
         :param with_stats: True 时同时返回统计信息，供上层判断"这张图是不是纯场景图"。
                            默认 False，保持原有调用方式不受影响。
+        :param classes: 只检测指定 COCO 类 id 列表；None = 用实例默认值
+                        （实例默认值通常也是 None，即全类）。
+                        检索链路会按查询词传入收窄后的类别，见 classes_for_query。
         :return: with_stats=False -> [PIL.Image, ...] 按置信度降序的裁片列表
                  with_stats=True  -> (裁片列表, stats)
                  stats 键：n_boxes 检出框总数 / n_scene 家具类框数 /
                           n_small 过小框数 / n_kept 保留裁片数
         """
+        use_classes = self.classes if classes is None else classes
         results = self.model(image_path, conf=self.conf_threshold,
-                             imgsz=self.imgsz, classes=self.classes, verbose=False)
+                             imgsz=self.imgsz, classes=use_classes, verbose=False)
 
         crops_pil = []
         n_boxes = n_scene = n_small = 0
@@ -101,9 +139,11 @@ class YOLODetector:
                 crops_pil.append(img.crop((x1, y1, x2, y2)))
 
         stats = {"n_boxes": n_boxes, "n_scene": n_scene,
-                 "n_small": n_small, "n_kept": len(crops_pil)}
+                 "n_small": n_small, "n_kept": len(crops_pil),
+                 "narrowed": use_classes is not None}
         print(f"[YOLO] {os.path.basename(str(image_path))} 提取 {len(crops_pil)} 个候选子图"
               f"（{'已排除家具类' if exclude_scene else '含家具类'}；"
+              f"{'收窄类别' if use_classes is not None else '全类'}；"
               f"检出 {n_boxes}，家具 {n_scene}，过小 {n_small}）")
         if with_stats:
             return crops_pil, stats

@@ -153,13 +153,18 @@ _CROP_CACHE: dict = {}
 # 否则整张桌椅照片会被当作候选参与打分。
 PANORAMA_CROP_MIN = 12
 
-def crops_for(detector, cand: Candidate):
-    """返回 (裁片列表, stats)。stats 见 core/detector.py 的 detect_and_crop。"""
-    ck = (cand.key, cand.meta.get("mtime"), cand.meta.get("size"))
+def crops_for(detector, cand: Candidate, classes=None):
+    """返回 (裁片列表, stats)。classes 为按查询收窄后的 COCO 类别，None = 全类。
+
+    缓存键必须带上 classes：同一张图在不同查询下检出的裁片不同，
+    只按 (路径, mtime, size) 缓存会串用。
+    """
+    ck = (cand.key, cand.meta.get("mtime"), cand.meta.get("size"),
+          tuple(classes) if classes else None)
     if ck in _CROP_CACHE:
         return _CROP_CACHE[ck]
     target = str(cand.path) if cand.path else cand.image
-    crops, stats = detector.detect_and_crop(target, with_stats=True)
+    crops, stats = detector.detect_and_crop(target, with_stats=True, classes=classes)
     result = (crops or [], stats)
     _CROP_CACHE[ck] = result
     return result
@@ -191,6 +196,12 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
     except Exception:
         blocked = None
 
+    # 按查询收窄检测范围：映射到 COCO 类别的查询只检测相关类，
+    # 使桌面/椅背被误检成 book/laptop 一类的框在推理阶段就不产生；
+    # 无映射的查询返回 None，走原「全类 + 家具黑名单」链路。
+    from core.detector import classes_for_query
+    q_classes = classes_for_query(query) if use_yolo else None
+
     pool: List[Image.Image] = []
     owner: List[str] = []
     info: dict = {}
@@ -200,7 +211,7 @@ def run_search(query: str, candidates: List[Candidate], *, use_yolo: bool = True
         if blocked is not None and cand.key in blocked:
             continue
         try:
-            crops, stats = crops_for(detector, cand) if use_yolo else ([], None)
+            crops, stats = crops_for(detector, cand, q_classes) if use_yolo else ([], None)
         except Exception:
             crops, stats = [], None
         detected = bool(crops)
